@@ -9,6 +9,7 @@ import { PageSpinner } from '../../components/ui/Spinner'
 import { ToastContainer } from '../../components/ui/Toast'
 import { Search, KeyRound, Eye, EyeOff, ShieldCheck, Users } from 'lucide-react'
 import { setUserPassword } from '../../lib/adminApi'
+import { compareTeachers } from '../../utils/formatters'
 
 // ─── Password rules ───────────────────────────────────────────────────────────
 const RULES = [
@@ -147,12 +148,13 @@ export default function AdminUserPasswords() {
 
       // Fetch emails from teachers and students tables
       const [teachers, students] = await Promise.all([
-        dbQuery(supabase.from('teachers').select('user_id, email')),
+        dbQuery(supabase.from('teachers').select('user_id, email, teacher_name, designation, is_active, display_order')),
         dbQuery(supabase.from('students').select('user_id, email')),
       ])
 
       const emailMap = {}
-      for (const t of teachers || []) if (t.user_id) emailMap[t.user_id] = t.email
+      const teacherMap = {}
+      for (const t of teachers || []) if (t.user_id) { emailMap[t.user_id] = t.email; teacherMap[t.user_id] = t }
       for (const s of students || []) if (s.user_id) emailMap[s.user_id] = s.email
 
       // For admin, get email from auth — we store it in display context
@@ -162,6 +164,14 @@ export default function AdminUserPasswords() {
         auth_id: p.id,
         email: emailMap[p.id] || (p.role === 'admin' ? 'admin@dai-nsct.vercel.app' : '—'),
       }))
+
+      // Admin first, then teachers in faculty hierarchy, then students by name
+      const roleOrder = { admin: 0, teacher: 1, student: 2 }
+      enriched.sort((a, b) =>
+        (roleOrder[a.role] ?? 3) - (roleOrder[b.role] ?? 3) ||
+        (a.role === 'teacher' && teacherMap[a.id] && teacherMap[b.id]
+          ? compareTeachers(teacherMap[a.id], teacherMap[b.id])
+          : (a.display_name || '').localeCompare(b.display_name || '')))
 
       setUsers(enriched)
     })

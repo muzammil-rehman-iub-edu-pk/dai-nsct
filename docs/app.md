@@ -98,7 +98,8 @@ Methods:
 - Accepts `isReadOnly` prop — hides Add/Bulk Upload/Edit/Delete/Toggle when true
 - Search: name, email, designation
 - Filter: status (all/active/inactive)
-- Sort: name, designation, email, status (clickable column headers with direction indicator)
+- Sort: name, designation, email, status (clickable column headers with direction indicator). Default is Designation = faculty hierarchy (`compareTeachers`, business-logic.md §22)
+- Edit form has "Order within designation" (`display_order`)
 - Bulk upload via CSV: `teacher_name, designation, expertise, email, password`
 - Creates user via Edge Function `create-user` through `adminApi.createTeacherUser()`
 

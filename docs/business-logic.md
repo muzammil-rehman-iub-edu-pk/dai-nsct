@@ -425,3 +425,22 @@ Sections are sorted by `section_name` using `compareSectionNames()` from `src/ut
 6. BSARIN-8TH-1E
 
 Applied in: `Sections.jsx` (card grid + sort button), `Students.jsx` (section filter dropdown), `SectionProgress.jsx` (tab buttons + default selection), `teacher/Dashboard.jsx` (sections overview), `admin/Dashboard.jsx` (teacher stats sections).
+
+---
+
+## 22. Teacher Ordering (Faculty Hierarchy)
+
+Teachers are always listed in this order (admin Teachers page default, Sections teacher dropdown/filter and "Teacher" sort, admin Dashboard per-teacher table, User Passwords):
+
+1. Chairperson (designation contains "Chairperson", e.g. `Professor | Chairperson`)
+2. Professors
+3. Associate Professors
+4. Assistant Professors
+5. Lecturers
+6. Anything else / no designation
+
+Within a rank: **active before inactive**, then `teachers.display_order` (lower first; empty goes last), then name. The rank comes from `designation`, so a new teacher lands in the right group without a `display_order`; set the order from Edit Teacher → "Order within designation".
+
+Implemented by `designationRank()` / `compareTeachers()` in `src/utils/formatters.js`.
+
+FALL 2026 order: Najia Saher (Chairperson) · Wareesa Sharif, Ghulam Gilanie, Amna Shifa (inactive) · Muzammil Ur Rehman, Amna Ashraf, Mobeen Shahroz, Syed Adnan Shah Bukhari, Haseeb Ali, Saba Tahir, Qurat ul Ain Quraishi (inactive).

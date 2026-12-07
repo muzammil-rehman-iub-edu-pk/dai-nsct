@@ -192,3 +192,42 @@ export function compareSectionNames(a, b) {
     pa.number   - pb.number   
   )
 }
+
+/**
+ * designationRank — faculty hierarchy position from a designation string.
+ *
+ *   0 Chairperson (e.g. "Professor | Chairperson")
+ *   1 Professor
+ *   2 Associate Professor
+ *   3 Assistant Professor
+ *   4 Lecturer
+ *   5 anything else / missing
+ */
+export function designationRank(designation) {
+  const d = (designation || '').toLowerCase()
+  if (d.includes('chairperson'))         return 0
+  if (d.includes('associate professor')) return 2
+  if (d.includes('assistant professor')) return 3
+  if (d.includes('professor'))           return 1
+  if (d.includes('lecturer'))            return 4
+  return 5
+}
+
+/**
+ * compareTeachers — the app-wide teacher order:
+ *   1. Rank (designationRank)
+ *   2. Active before inactive (within the same rank)
+ *   3. display_order (teachers.display_order; missing goes last)
+ *   4. Name
+ * Rows need designation, is_active and display_order.
+ */
+export function compareTeachers(a, b) {
+  const oa = a.display_order ?? Number.MAX_SAFE_INTEGER
+  const ob = b.display_order ?? Number.MAX_SAFE_INTEGER
+  return (
+    designationRank(a.designation) - designationRank(b.designation) ||
+    (a.is_active === false) - (b.is_active === false) ||
+    oa - ob ||
+    (a.teacher_name || '').localeCompare(b.teacher_name || '')
+  )
+}

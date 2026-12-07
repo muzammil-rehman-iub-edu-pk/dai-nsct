@@ -5,7 +5,7 @@ import { dbQuery } from '../../lib/db'
 import { useApiCall } from '../../hooks/useApiCall'
 import { PageSpinner } from '../../components/ui/Spinner'
 import { Users, UserCheck, BookOpen, School, ClipboardList, Database, TrendingUp, Award } from 'lucide-react'
-import { compareRegNumbers, compareSectionNames } from '../../utils/formatters'
+import { compareRegNumbers, compareSectionNames, compareTeachers } from '../../utils/formatters'
 
 export default function AdminDashboard() {
   const [stats, setStats]       = useState(null)
@@ -31,7 +31,7 @@ export default function AdminDashboard() {
           .select('student_id, score_percent, students(student_name, reg_number, sections(section_name))')
           .eq('status', 'completed').order('score_percent', { ascending: false }).limit(200)),
         dbQuery(supabase.from('teachers')
-          .select('id, teacher_name, sections(id, section_name, students(id, exam_attempts(score_percent, status)))')
+          .select('id, teacher_name, designation, is_active, display_order, sections(id, section_name, students(id, exam_attempts(score_percent, status)))')
           .eq('is_active', true)),
       ])
 
@@ -66,7 +66,7 @@ export default function AdminDashboard() {
       setTop(ranked)
 
       // By teacher
-      const teacherStats = (teachers || []).map(t => {
+      const teacherStats = [...(teachers || [])].sort(compareTeachers).map(t => {
         const sortedSections = [...t.sections].sort((a, b) => compareSectionNames(a.section_name, b.section_name))
         const allAttempts = sortedSections.flatMap(sec =>
           sec.students.flatMap(stu => stu.exam_attempts.filter(a => a.status === 'completed'))

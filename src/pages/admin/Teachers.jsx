@@ -9,9 +9,10 @@ import { Modal } from '../../components/ui/Modal'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { PageSpinner } from '../../components/ui/Spinner'
 import { ToastContainer } from '../../components/ui/Toast'
+import { compareTeachers } from '../../utils/formatters'
 import { Plus, Edit2, Trash2, ToggleLeft, ToggleRight, Search, UserCheck, Upload, X, CheckCircle, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react'
 
-const emptyForm = { teacher_name: '', designation: '', expertise: '', email: '', password: '' }
+const emptyForm = { teacher_name: '', designation: '', expertise: '', email: '', password: '', display_order: '' }
 
 // ─── CSV parser ───────────────────────────────────────────────────────────────
 function parseCSV(text) {
@@ -218,7 +219,8 @@ export default function AdminTeachers({ isReadOnly = false }) {
   const [confirm,     setConfirm]     = useState(null)
   const [search,      setSearch]      = useState('')
   const [filterStatus, setFilterStatus] = useState('all')
-  const [sortKey,     setSortKey]     = useState('teacher_name')
+  // Default: faculty hierarchy (compareTeachers), shown as the Designation sort
+  const [sortKey,     setSortKey]     = useState('designation')
   const [sortDir,     setSortDir]     = useState('asc')
 
   function toggleSort(key) {
@@ -249,7 +251,8 @@ export default function AdminTeachers({ isReadOnly = false }) {
   function openAdd()   { setForm(emptyForm); setEditRow(null); setModal(true) }
   function openEdit(t) {
     setForm({ teacher_name: t.teacher_name, designation: t.designation || '',
-              expertise: t.expertise || '', email: t.email, password: '' })
+              expertise: t.expertise || '', email: t.email, password: '',
+              display_order: t.display_order ?? '' })
     setEditRow(t); setModal(true)
   }
 
@@ -267,6 +270,7 @@ export default function AdminTeachers({ isReadOnly = false }) {
             teacher_name: form.teacher_name.trim(),
             designation:  form.designation.trim() || null,
             expertise:    form.expertise.trim()   || null,
+            display_order: form.display_order === '' ? null : Number(form.display_order),
             updated_at:   new Date().toISOString(),
           }).eq('id', editRow.id))
           toast('Teacher updated', 'success')
@@ -322,6 +326,10 @@ export default function AdminTeachers({ isReadOnly = false }) {
       return matchSearch && matchStatus
     })
     .sort((a, b) => {
+      if (sortKey === 'designation') {
+        const cmp = compareTeachers(a, b)
+        return sortDir === 'asc' ? cmp : -cmp
+      }
       let av = a[sortKey] || '', bv = b[sortKey] || ''
       if (sortKey === 'is_active') { av = a.is_active ? 1 : 0; bv = b.is_active ? 1 : 0 }
       const cmp = typeof av === 'number' ? av - bv : String(av).localeCompare(String(bv))
@@ -436,6 +444,17 @@ export default function AdminTeachers({ isReadOnly = false }) {
                      onChange={e => setForm(f => ({ ...f, expertise: e.target.value }))} placeholder="e.g. Mathematics" />
             </div>
           </div>
+          {editRow && (
+            <div>
+              <label className="form-label">Order within designation</label>
+              <input className="form-input" type="number" min="1" value={form.display_order}
+                     onChange={e => setForm(f => ({ ...f, display_order: e.target.value }))} placeholder="Optional" />
+              <p className="text-xs text-ink-muted mt-1">
+                Teachers are listed Chairperson → Professors → Associate → Assistant Professors → Lecturers,
+                active before inactive; lower numbers come first within the same designation.
+              </p>
+            </div>
+          )}
           {!editRow && (
             <>
               <div>

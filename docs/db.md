@@ -43,12 +43,13 @@ Extends Supabase `auth.users`. One row per authenticated user.
 | id | UUID | NO | uuid_generate_v4() | PK |
 | user_id | UUID | YES | — | FK → user_profiles(id) SET NULL, UNIQUE |
 | teacher_name | TEXT | NO | — | |
-| designation | TEXT | YES | — | e.g. "Lecturer" |
+| designation | TEXT | YES | — | e.g. "Lecturer"; "Professor \| Chairperson" marks the chair. Drives the listing rank |
 | expertise | TEXT | YES | — | Subject area |
 | email | TEXT | NO | — | UNIQUE |
 | is_active | BOOLEAN | YES | true | |
 | created_at | TIMESTAMPTZ | YES | now() | |
 | updated_at | TIMESTAMPTZ | YES | now() | |
+| display_order | INTEGER | YES | — | Order within the same designation (lower first); see business-logic.md §Teacher Ordering |
 
 ---
 
@@ -414,3 +415,4 @@ Applied in this order:
 14. `exam_rpcs.sql` — added `start_exam()`, `get_exam_questions()`, `save_answers()` (additive, no policy changes). Applied 2026-12-07. `start_exam()` re-applied the same day with `WHERE true` on its temp-table UPDATE (Supabase safeupdate rejects WHERE-less UPDATE/DELETE from API calls, even inside functions)
 15. `lock_student_exam_access.sql` — students: SELECT-only on own `exam_attempts` (`student_read_own_attempts`), SELECT on snapshots of own **finished** attempts only (`student_read_finished_snapshots`); dropped `student_own_attempts`, `student_own_snapshots`, `snapshots_read_own`, `questions_read_student`. **Apply only after the app version using the RPCs is deployed.** Rollback SQL is in the file header
 16. `shared_report_access.sql` — added `shared_report_exists()` and `get_shared_report()` (anon-callable, server-side password check, finished attempts only); dropped `shared_reports_public_read`, which let anyone with the public anon key list every share's token and plaintext password. Shared reports now open for logged-out visitors. Applied 2026-12-07
+17. `teacher_hierarchy.sql` — added `teachers.display_order`, set from the FALL 2026 faculty list; removed Muhammad Altaf Ahmad (teacher record, profile and login). Applied 2026-12-07

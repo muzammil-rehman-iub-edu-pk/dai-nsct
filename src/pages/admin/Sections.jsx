@@ -9,7 +9,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { PageSpinner } from '../../components/ui/Spinner'
 import { ToastContainer } from '../../components/ui/Toast'
 import { Plus, Edit2, Trash2, ToggleLeft, ToggleRight, School, Search, Users } from 'lucide-react'
-import { compareSectionNames } from '../../utils/formatters'
+import { compareSectionNames, compareTeachers } from '../../utils/formatters'
 
 export default function AdminSections({ isReadOnly = false }) {
   const [sections, setSections] = useState([])
@@ -39,11 +39,11 @@ export default function AdminSections({ isReadOnly = false }) {
   async function load() {
     await loader.run(async () => {
       const [secs, tchs] = await Promise.all([
-        dbQuery(supabase.from('sections').select('*, teachers(teacher_name), students(id)').order('section_name')),
-        dbQuery(supabase.from('teachers').select('id, teacher_name').eq('is_active', true).order('teacher_name')),
+        dbQuery(supabase.from('sections').select('*, teachers(teacher_name, designation, is_active, display_order), students(id)').order('section_name')),
+        dbQuery(supabase.from('teachers').select('id, teacher_name, designation, is_active, display_order').eq('is_active', true)),
       ])
       setSections(secs || [])
-      setTeachers(tchs || [])
+      setTeachers((tchs || []).sort(compareTeachers))
     })
   }
 
@@ -112,7 +112,13 @@ export default function AdminSections({ isReadOnly = false }) {
       if (sortKey === 'section_name') return sortDir === 'asc'
         ? compareSectionNames(a.section_name, b.section_name)
         : compareSectionNames(b.section_name, a.section_name)
-      if (sortKey === 'teacher') { av = a.teachers?.teacher_name || ''; bv = b.teachers?.teacher_name || '' }
+      if (sortKey === 'teacher') {
+        // Faculty hierarchy; sections without a teacher go last
+        const cmp = !a.teachers || !b.teachers
+          ? (!a.teachers) - (!b.teachers)
+          : compareTeachers(a.teachers, b.teachers) || compareSectionNames(a.section_name, b.section_name)
+        return sortDir === 'asc' ? cmp : -cmp
+      }
       else if (sortKey === 'is_active') { av = a.is_active ? 1 : 0; bv = b.is_active ? 1 : 0 }
       else if (sortKey === 'students') { av = a.students?.length ?? 0; bv = b.students?.length ?? 0 }
       else { av = a[sortKey] || ''; bv = b[sortKey] || '' }
