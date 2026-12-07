@@ -1,7 +1,7 @@
 # DAI-NSCT — Supabase Reference
 
 > Knowledge base for developers and AI agents.
-> Last updated: 2026-04-02 (rev 4)
+> Last updated: 2026-12-07 (rev 5)
 
 ---
 
@@ -159,12 +159,13 @@ Access control is entirely at the database level. The app never filters data man
 ### SECURITY DEFINER Functions
 Used inside policies to avoid infinite recursion (policies calling tables that have their own policies).
 
-All 5 functions bypass RLS, run as DB owner:
+All 6 functions bypass RLS, run as DB owner:
 - `get_my_role()` — returns current user's role
 - `get_my_teacher_id()` — returns current teacher's id
 - `get_my_student_id()` — returns current student's id
 - `get_my_section_id()` — returns current student's section_id
 - `get_my_teacher_section_ids()` — returns SET of section IDs for current teacher
+- `get_active_question_counts()` — per-subject active question counts; called via `supabase.rpc` from ExamLanding (not used in policies)
 
 All have `SET search_path TO 'public'` — protected against search_path injection.
 
@@ -274,6 +275,8 @@ Authentication → Providers → Email → disable "Confirm email"
 | exam_settings.updated_by FK was NO ACTION | `recommendations.sql` — changed to SET NULL |
 | Teachers could only see own row / own sections / own section students | `teacher_readonly_rls.sql` — added read-all SELECT policies for teachers on teachers, sections, students, exam_attempts |
 | Teachers couldn't INSERT into shared_reports for student attempts | `teacher_shared_reports_rls.sql` — added ALL policy for teachers scoped to their section students |
+| Exam start failed ("No questions in the data bank") under REC 7: ExamLanding read `questions` before creating the attempt | `fix_exam_start.sql` + ExamLanding now inserts the `in_progress` attempt first, reads counts via `get_active_question_counts()`, and deletes the attempt if exam build fails |
+| Question reads capped at 1000 rows (Supabase default max-rows) — exam pool and counts only saw part of the 4,732-question bank | ExamLanding pages through `questions` with `.order('id').range()` |
 | UserPasswords page showed empty list for admin | Missing `supabase` import after refactor — re-added import to `UserPasswords.jsx` |
 
 ---

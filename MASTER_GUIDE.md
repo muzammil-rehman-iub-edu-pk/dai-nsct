@@ -290,6 +290,8 @@ VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 
 ## 9. Database Schema
 
+> **Base schema only.** This is the original schema. The live database has since been changed by the migration files in the repo root (RLS rewrite, `show_results_to_students`, `shared_reports`, teacher read-only policies, etc.). For a new setup, run this section and then every migration in the order listed in [docs/db.md §11](docs/db.md). For the current schema and policies, see [docs/db.md](docs/db.md).
+
 Run this entire SQL in Supabase SQL Editor:
 
 ```sql

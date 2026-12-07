@@ -1,7 +1,7 @@
 # DAI-NSCT — Application Reference
 
 > Knowledge base for developers and AI agents.
-> Last updated: 2026-04-02 (rev 4)
+> Last updated: 2026-12-07 (rev 5)
 
 ---
 
@@ -185,8 +185,9 @@ RLS grants teachers SELECT on all records in these tables (via `teacher_readonly
 
 ### Exam Landing (`src/pages/student/ExamLanding.jsx`)
 - Subject distribution preview, exam rules
-- Validates: active subjects exist + enough questions
-- Builds exam via `buildWeightedExam` + `prepareQuestion`, inserts snapshots, navigates to ExamRoom
+- Validates: active subjects exist + enough questions (counts from `get_active_question_counts()` RPC; falls back to a paginated direct read if the RPC is missing)
+- Start: inserts the `in_progress` attempt **first** (required by the questions RLS policy), reads all active questions in pages of 1000, builds via `buildWeightedExam` + `prepareQuestion`, inserts snapshots, navigates to ExamRoom
+- If the build fails after the attempt is created, the attempt is deleted
 
 ### Exam Room (`src/pages/student/ExamRoom.jsx`)
 - Sticky header: progress bar, timer, submit button

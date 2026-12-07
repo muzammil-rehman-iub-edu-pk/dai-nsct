@@ -1,7 +1,7 @@
 # DAI-NSCT — Database Reference
 
 > Knowledge base for developers and AI agents.
-> Last updated: 2026-04-02 (rev 4)
+> Last updated: 2026-12-07 (rev 5)
 > Database: Supabase PostgreSQL (free tier)
 
 ---
@@ -188,7 +188,9 @@ RLS policies on shared_reports:
 
 ---
 
-## 3. Live Data (as of 2026-03-29)
+## 3. Live Data (snapshot as of 2026-03-29 — outdated)
+
+> These counts predate the bulk load of real teachers and students (2026-03-31 onward). Re-run `inspect_db.sql` in the Supabase SQL Editor for current numbers.
 
 | Table | Rows |
 |---|---|
@@ -288,8 +290,8 @@ Cascade chains:
 
 ## 9. SECURITY DEFINER Functions
 
-All 5 functions are STABLE, SQL language, `SET search_path TO 'public'` (injection-safe).
-They bypass RLS entirely — used inside RLS policies to avoid infinite recursion.
+All 6 functions are STABLE, SQL language, `SET search_path TO 'public'` (injection-safe).
+They bypass RLS entirely — the `get_my_*` helpers are used inside RLS policies to avoid infinite recursion; `get_active_question_counts()` is called by the app via `supabase.rpc`.
 
 | Function | Returns | Logic |
 |---|---|---|
@@ -297,6 +299,7 @@ They bypass RLS entirely — used inside RLS policies to avoid infinite recursio
 | `get_my_teacher_id()` | UUID | `SELECT id FROM teachers WHERE user_id = auth.uid()` |
 | `get_my_student_id()` | UUID | `SELECT id FROM students WHERE user_id = auth.uid()` |
 | `get_my_section_id()` | UUID | `SELECT section_id FROM students WHERE user_id = auth.uid()` |
+| `get_active_question_counts()` | TABLE(subject_id, question_count) | Active question count per active subject — count-only, lets students see exam availability without SELECT on `questions` (`fix_exam_start.sql`). EXECUTE granted to `authenticated` only |
 | `get_my_teacher_section_ids()` | SETOF UUID | `SELECT s.id FROM sections s JOIN teachers t ON s.teacher_id = t.id WHERE t.user_id = auth.uid()` |
 
 ---
@@ -353,7 +356,7 @@ RLS enabled on all 9 tables. `rls_forced = false` — service_role key bypasses 
 |---|---|---|
 | questions_all_admin | ALL | `get_my_role() = 'admin'` |
 | questions_all_teacher | ALL | `get_my_role() = 'teacher'` |
-| questions_read_student | SELECT | `is_active = true AND get_my_role() = 'student'` |
+| questions_read_student | SELECT | `is_active = true AND get_my_role() = 'student' AND` the student has an `in_progress` exam attempt (REC 7, pinned by `fix_exam_start.sql`) |
 
 ### exam_settings (2 policies)
 | Policy | CMD | Rule |
@@ -392,3 +395,4 @@ Applied in this order:
 8. `feature_shared_reports.sql` — added `shared_reports` table for password-protected public exam report URLs
 9. `teacher_readonly_rls.sql` — added read-all SELECT policies for teachers on teachers, sections, students, exam_attempts tables
 10. `teacher_shared_reports_rls.sql` — added ALL policy for teachers on shared_reports for their section students' attempts
+11. `fix_exam_start.sql` — added `get_active_question_counts()` RPC and re-created `questions_read_student` (REC 7) so students can read questions only during an in-progress attempt. Pairs with the ExamLanding change that creates the attempt before reading questions; the app falls back to a direct read if the RPC is missing, so deploy order doesn't matter

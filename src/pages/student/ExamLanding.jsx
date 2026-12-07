@@ -24,20 +24,47 @@ export default function ExamLanding() {
 
   async function load() {
     await loader.run(async () => {
-      const [stu, cfg, subs, qCounts] = await Promise.all([
+      const [stu, cfg, subs, counts] = await Promise.all([
         dbQuery(supabase.from('students').select('id, student_name').eq('user_id', user.id).single()),
         dbQuery(supabase.from('exam_settings').select('*').single()),
         dbQuery(supabase.from('subjects').select('id, subject_name, weightage').eq('is_active', true)),
-        dbQuery(supabase.from('questions').select('subject_id').eq('is_active', true)),
+        loadQuestionCounts(),
       ])
       setStudent(stu)
       setSettings(cfg)
-      const counts = {}
-      for (const q of qCounts || []) counts[q.subject_id] = (counts[q.subject_id] || 0) + 1
       const enriched = (subs || []).map(s => ({ ...s, questionCount: counts[s.id] || 0 }))
       setSubjects(enriched)
       setTotalQ(Object.values(counts).reduce((a, b) => a + b, 0))
     })
+  }
+
+  // Per-subject active question counts. Uses the count-only RPC from
+  // fix_exam_start.sql, since students can't read the questions table
+  // before an attempt exists. Falls back to a direct (paginated) read if
+  // the RPC hasn't been deployed yet.
+  async function loadQuestionCounts() {
+    const counts = {}
+    const { data, error } = await supabase.rpc('get_active_question_counts')
+    if (!error) {
+      for (const r of data || []) counts[r.subject_id] = Number(r.question_count)
+      return counts
+    }
+    const rows = await fetchAllRows(() =>
+      supabase.from('questions').select('id, subject_id').eq('is_active', true)
+    )
+    for (const q of rows) counts[q.subject_id] = (counts[q.subject_id] || 0) + 1
+    return counts
+  }
+
+  // Supabase caps each response at 1000 rows by default; page through
+  // so the exam pool includes the whole data bank.
+  async function fetchAllRows(makeQuery, pageSize = 1000) {
+    const all = []
+    for (let from = 0; ; from += pageSize) {
+      const page = await dbQuery(makeQuery().order('id').range(from, from + pageSize - 1))
+      all.push(...(page || []))
+      if (!page || page.length < pageSize) return all
+    }
   }
 
   async function startExam() {
@@ -46,36 +73,53 @@ export default function ExamLanding() {
         const activeSubjectIds = subjects.map(s => s.id)
         if (!activeSubjectIds.length) throw new Error('No active subjects configured.')
 
-        const questions = await dbQuery(
-          supabase.from('questions').select('*')
-            .in('subject_id', activeSubjectIds).eq('is_active', true)
-        )
-        if (!questions.length) throw new Error('No questions in the data bank.')
-
-        const subjectGroups = subjects.map(s => ({
-          subject_id: s.id, weightage: s.weightage,
-          questions: questions.filter(q => q.subject_id === s.id)
-        }))
-        const selected = buildWeightedExam(subjectGroups, settings.total_questions)
-        if (!selected.length) throw new Error('Could not generate exam. Check subject weightages.')
-
-        const snapshots = selected.map((q, i) => prepareQuestion(q, i + 1))
-
+        // Create the attempt first: the questions RLS policy only lets a
+        // student read questions while they have an in_progress attempt.
         const attempt = await dbQuery(
           supabase.from('exam_attempts')
-            .insert({ student_id: student.id, total_questions: snapshots.length, status: 'in_progress' })
+            .insert({ student_id: student.id, total_questions: settings.total_questions, status: 'in_progress' })
             .select().single()
         )
 
-        await dbQuery(
-          supabase.from('exam_question_snapshots').insert(
-            snapshots.map(s => ({
-              attempt_id: attempt.id, question_id: s.question_id,
-              question_text: s.question_text, options: s.options,
-              question_order: s.question_order, selected_label: null, is_correct: null,
-            }))
+        try {
+          const questions = await fetchAllRows(() =>
+            supabase.from('questions').select('*')
+              .in('subject_id', activeSubjectIds).eq('is_active', true)
           )
-        )
+          if (!questions.length) throw new Error('No questions in the data bank.')
+
+          const subjectGroups = subjects.map(s => ({
+            subject_id: s.id, weightage: s.weightage,
+            questions: questions.filter(q => q.subject_id === s.id)
+          }))
+          const selected = buildWeightedExam(subjectGroups, settings.total_questions)
+          if (!selected.length) throw new Error('Could not generate exam. Check subject weightages.')
+
+          const snapshots = selected.map((q, i) => prepareQuestion(q, i + 1))
+
+          await dbQuery(
+            supabase.from('exam_question_snapshots').insert(
+              snapshots.map(s => ({
+                attempt_id: attempt.id, question_id: s.question_id,
+                question_text: s.question_text, options: s.options,
+                question_order: s.question_order, selected_label: null, is_correct: null,
+              }))
+            )
+          )
+
+          if (snapshots.length !== attempt.total_questions) {
+            await dbQuery(
+              supabase.from('exam_attempts')
+                .update({ total_questions: snapshots.length })
+                .eq('id', attempt.id)
+            )
+          }
+        } catch (err) {
+          // Don't leave an empty in_progress attempt behind (it would also
+          // keep granting question access under the RLS policy).
+          await supabase.from('exam_attempts').delete().eq('id', attempt.id)
+          throw err
+        }
 
         navigate('/student/exam/room', { state: { attemptId: attempt.id, settings } })
       })

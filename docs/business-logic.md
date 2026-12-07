@@ -1,7 +1,7 @@
 # DAI-NSCT — Business Logic Reference
 
 > Knowledge base for developers and AI agents.
-> Last updated: 2026-04-02 (rev 4)
+> Last updated: 2026-12-07 (rev 5)
 
 ---
 
@@ -126,10 +126,18 @@ For each selected question:
 3. Assign labels A, B, C, D, E to shuffled positions
 4. Return snapshot object: `{ question_id, question_text, options: [{label, text, is_correct}], question_order, selected_label: null, is_correct: null }`
 
-### Step 3: DB Insert
-1. Insert `exam_attempts` row with `status = 'in_progress'`
-2. Insert all `exam_question_snapshots` rows (one per question)
-3. Navigate to ExamRoom with `{ attemptId, settings }` in location.state
+### Order of operations (ExamLanding `startExam`)
+The attempt is created **before** questions are read, because the `questions_read_student` RLS policy only lets a student read questions while they have an `in_progress` attempt.
+
+1. Insert `exam_attempts` row with `status = 'in_progress'`, `total_questions = settings.total_questions`
+2. Read all active questions for active subjects, paginated in pages of 1000 (Supabase default max-rows)
+3. Run Step 1 (`buildWeightedExam`) and Step 2 (`prepareQuestion`)
+4. Insert all `exam_question_snapshots` rows (one per question)
+5. If fewer questions were selected than requested, update `exam_attempts.total_questions` to the actual count
+6. If any of steps 2–5 fails, delete the attempt so no empty `in_progress` attempt is left behind
+7. Navigate to ExamRoom with `{ attemptId, settings }` in location.state
+
+The landing-page availability check (pre-conditions) uses the `get_active_question_counts()` RPC, which returns counts only.
 
 ---
 
@@ -241,7 +249,7 @@ For each selected question:
 
 ### What student CANNOT do
 - See other students' data (RLS)
-- Access questions table directly (only via snapshots, and only during active exam)
+- Access questions table outside an exam (RLS allows SELECT only while the student has an `in_progress` attempt)
 - Access ExamReview if show_results_to_students = false
 - Dismiss the force-password-change modal (required=true, no close button)
 - Submit an exam twice (submitting flag + status check)
@@ -275,12 +283,13 @@ For each selected question:
 ```
 [Student clicks Start Exam]
         ↓
-[ExamLanding validates: active subjects exist, enough questions]
-        ↓
-[buildWeightedExam → prepareQuestion × N]
+[ExamLanding validates: active subjects exist, enough questions (counts via RPC)]
         ↓
 [INSERT exam_attempts (status: in_progress)]
-[INSERT exam_question_snapshots × N]
+        ↓
+[SELECT active questions (paginated) → buildWeightedExam → prepareQuestion × N]
+        ↓
+[INSERT exam_question_snapshots × N]   (on failure: DELETE the attempt)
         ↓
 [Navigate to ExamRoom]
         ↓
@@ -321,7 +330,7 @@ For each selected question:
 
 ---
 
-## 17. Shareable Public Report Rules
+## 18. Shareable Public Report Rules
 
 - Any student can share any of their completed exam attempts
 - Sharing generates a unique token (UUID-based, no dashes) and a 16-char password
@@ -339,7 +348,7 @@ For each selected question:
 
 ---
 
-## 18. Performance Considerations
+## 19. Performance Considerations
 
 | Concern | Mitigation |
 |---|---|
@@ -352,7 +361,7 @@ For each selected question:
 
 ---
 
-## 19. Student Sorting Logic (IUB Reg Number)
+## 20. Student Sorting Logic (IUB Reg Number)
 
 Students are sorted by `reg_number` using `compareRegNumbers()` from `src/utils/formatters.js`.
 
@@ -380,7 +389,7 @@ Applied in: `Students.jsx` (default sort), `SectionProgress.jsx` (within each se
 
 ---
 
-## 20. Section Sorting Logic (IUB Section Name)
+## 21. Section Sorting Logic (IUB Section Name)
 
 Sections are sorted by `section_name` using `compareSectionNames()` from `src/utils/formatters.js`.
 

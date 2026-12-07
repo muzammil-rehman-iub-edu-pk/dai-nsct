@@ -1,7 +1,7 @@
 # DAI-NSCT — Project Overview
 
 > Knowledge base for developers and AI agents.
-> Last updated: 2026-04-01 (rev 3)
+> Last updated: 2026-12-07 (rev 5)
 
 ---
 
@@ -94,8 +94,12 @@ nsct-app/
 │   │   │   ├── Spinner.jsx
 │   │   │   └── ConfirmDialog.jsx
 │   │   ├── layout/
-│   │   │   ├── Layout.jsx          # AdminLayout, TeacherLayout, StudentLayout
-│   │   │   └── Sidebar.jsx         # Desktop sidebar + MobileNav
+│   │   │   ├── Layout.jsx          # Barrel re-export of all layout components
+│   │   │   ├── AdminLayout.jsx     # Shell: Sidebar + main content + Footer
+│   │   │   ├── TeacherLayout.jsx   # Thin wrapper around AdminLayout
+│   │   │   ├── StudentLayout.jsx   # Thin wrapper around AdminLayout
+│   │   │   ├── Sidebar.jsx         # Desktop sidebar + MobileNav (role-based links)
+│   │   │   └── Footer.jsx          # Credits + copyright, shown on every page
 │   │   └── shared/
 │   │       ├── PasswordChangeModal.jsx
 │   │       ├── SubjectWeightageForm.jsx
@@ -114,7 +118,8 @@ nsct-app/
 │   │   │   └── Settings.jsx
 │   │   ├── teacher/
 │   │   │   ├── Dashboard.jsx
-│   │   │   └── SectionProgress.jsx
+│   │   │   ├── SectionProgress.jsx     # Assigned sections, attempts, share, password reset
+│   │   │   └── AttemptReview.jsx       # Question-by-question review of a student attempt
 │   │   └── student/
 │   │       ├── Dashboard.jsx
 │   │       ├── ExamLanding.jsx
@@ -135,7 +140,13 @@ nsct-app/
 │   ├── app.md
 │   ├── db.md
 │   ├── supabase.md
-│   └── business-logic.md
+│   ├── business-logic.md
+│   ├── guide-student.md / .pdf     # End-user guide for students
+│   ├── guide-teacher.md / .pdf     # End-user guide for teachers
+│   ├── teachers.md / .json / .csv  # Faculty list (source for teacher bulk upload)
+│   ├── teacher-credentials.md/.pdf # Initial teacher logins (confidential)
+│   └── BSARIN-*.csv, students.csv  # Student bulk-upload CSVs per section
+├── NSCT MCQs databank/             # Source MCQ files + parser/mcq_parser.py → parser/output/*.json
 ├── .env.example
 ├── .gitignore
 ├── index.html
@@ -144,11 +155,10 @@ nsct-app/
 ├── postcss.config.js
 ├── vite.config.js
 ├── vercel.json
-├── feature_shared_reports.sql
-├── inspect_db.sql
-├── analyze_db.sql
-├── recommendations.sql
-└── MASTER_GUIDE.md
+├── seed.sql                       # Links the first admin auth user to user_profiles
+├── *.sql                          # Migrations — see docs/db.md §11 for the applied order
+├── inspect_db.sql / analyze_db.sql # Read-only DB inspection queries
+└── MASTER_GUIDE.md                # Original setup guide (its §9 schema is the pre-migration base)
 ```
 
 ---
@@ -172,7 +182,7 @@ Never commit real values — use `.env.local` locally and Vercel environment var
 | `npm run dev` | Start Vite dev server (localhost:5173) |
 | `npm run build` | Production build to /dist |
 | `npm run preview` | Preview production build locally |
-| `npm run lint` | ESLint check on src/ |
+| `npm run lint` | ESLint check on src/ — currently fails: no ESLint config file exists in the repo |
 
 ---
 
@@ -215,3 +225,5 @@ Never commit real values — use `.env.local` locally and Vercel environment var
 12. Teacher read-only views — teachers see all data via RLS SELECT policies; write operations remain admin-only
 13. IUB-specific sort logic — students sorted by reg_number pattern, sections sorted by semester/shift pattern
 14. `RequireTeacher` guard — injects `isReadOnly=true` via `React.cloneElement`, enforces teacher role on `/*/view` routes
+15. Exam start creates the `in_progress` attempt before reading questions — students can read the `questions` table only during an active attempt (RLS); availability counts come from the `get_active_question_counts()` RPC
+16. Large reads are paginated with `.range()` — Supabase returns at most 1000 rows per request by default
