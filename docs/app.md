@@ -195,6 +195,7 @@ RLS grants teachers SELECT on all records in these tables (via `teacher_readonly
 - Free navigation, debounced 800ms auto-save of each answer (flushed on tab hide/close); "Leave site?" warning while open
 - Resumable: attempt from location.state or the student's latest `in_progress` attempt; saved answers restored; timer computed from `started_at`
 - Refuses (redirects) attempts that are no longer `in_progress`
+- Submit calls the `submit_exam` RPC once (server grades); on failure shows an error banner with **Try Again**
 - Submit asks for confirmation in the app's `ConfirmDialog` ("Keep Working" / "Submit Exam"; red when questions are unanswered) — no native `window.confirm`
 - Auto-submits on timer expiry (status: timed_out)
 - Inline results screen after submit
@@ -259,7 +260,7 @@ RLS grants teachers SELECT on all records in these tables (via `teacher_readonly
 - `shuffle(arr)` — Fisher-Yates
 - `buildWeightedExam(subjectQuestions, totalNeeded)` — proportional allocation + shortage fill
 - `prepareQuestion(q, order)` — shuffles options, returns snapshot object
-- `calculateScore(questions)` — `{ total, correct, percent }`
+- `calculateScore(questions)` — `{ total, correct, percent }` (no longer used by ExamRoom; grading is server-side in `submit_exam`)
 - `parseBulkQuestions(text)` — parses bulk upload text format
 
 ---

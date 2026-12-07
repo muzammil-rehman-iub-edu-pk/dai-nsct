@@ -159,7 +159,7 @@ Access control is entirely at the database level. The app never filters data man
 ### SECURITY DEFINER Functions
 Used inside policies to avoid infinite recursion (policies calling tables that have their own policies).
 
-All 9 SECURITY DEFINER functions bypass RLS, run as DB owner:
+All 10 SECURITY DEFINER functions bypass RLS, run as DB owner:
 - `get_my_role()` — returns current user's role
 - `get_my_teacher_id()` — returns current teacher's id
 - `get_my_student_id()` — returns current student's id
@@ -169,6 +169,7 @@ All 9 SECURITY DEFINER functions bypass RLS, run as DB owner:
 - `exam_window()` — exam duration + 5 min grace
 - `has_active_exam()` — current student has an in-window `in_progress` attempt (used by `questions_read_student`)
 - `expire_stale_attempts()` — closes past-deadline attempts as `timed_out`; called via `supabase.rpc` from student Dashboard and ExamLanding
+- `submit_exam(p_attempt_id, p_answers, p_timed_out)` — one-request, server-graded exam submission; called from ExamRoom
 
 All have `SET search_path TO 'public'` — protected against search_path injection.
 
@@ -279,6 +280,7 @@ Authentication → Providers → Email → disable "Confirm email"
 | Teachers could only see own row / own sections / own section students | `teacher_readonly_rls.sql` — added read-all SELECT policies for teachers on teachers, sections, students, exam_attempts |
 | Teachers couldn't INSERT into shared_reports for student attempts | `teacher_shared_reports_rls.sql` — added ALL policy for teachers scoped to their section students |
 | Exam start failed ("No questions in the data bank") under REC 7: ExamLanding read `questions` before creating the attempt | `fix_exam_start.sql` + ExamLanding now inserts the `in_progress` attempt first, reads counts via `get_active_question_counts()`, and deletes the attempt if exam build fails |
+| Exam submit sent 101 requests (one per snapshot + attempt) and graded in the browser — up to ~26 s, and a failed request left the page stuck on "Submitting…" | `submit_exam.sql` — single RPC that saves, grades and closes the attempt server-side; ExamRoom shows a Try Again banner on failure |
 | ExamRoom never saved answers before submit (`useExam` auto-save was unused); a reload lost all answers and reset the timer, so students started over. 154 attempts were left `in_progress`, and each kept read access to the whole question bank | ExamRoom now auto-saves, resumes the same attempt, times from `started_at`; `expire_stale_attempts.sql` time-limits question access and closes abandoned attempts |
 | Question reads capped at 1000 rows (Supabase default max-rows) — exam pool and counts only saw part of the 4,732-question bank | ExamLanding pages through `questions` with `.order('id').range()` |
 | UserPasswords page showed empty list for admin | Missing `supabase` import after refactor — re-added import to `UserPasswords.jsx` |

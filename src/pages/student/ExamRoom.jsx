@@ -2,7 +2,6 @@ import { useEffect, useState, useRef, useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { dbQuery } from '../../lib/db'
-import { calculateScore } from '../../lib/examEngine'
 import { Spinner } from '../../components/ui/Spinner'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAuth } from '../../contexts/AuthContext'
@@ -23,6 +22,7 @@ export default function ExamRoom() {
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult]         = useState(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [submitError, setSubmitError] = useState(null)   // { message, retryable, autoSubmit }
   const startTime = useRef(Date.now())   // replaced by the attempt's started_at on load
   const timerRef  = useRef(null)
   const saveQueue = useRef({})           // { snapshotId: label } waiting to be saved
@@ -112,35 +112,46 @@ export default function ExamRoom() {
     saveTimer.current = setTimeout(flushSaves, 800)
   }
 
+  // Submit in one call: the submit_exam RPC (submit_exam.sql) saves every
+  // answer, grades on the server and closes the attempt atomically.
+  // It is idempotent, so a failed/lost response can simply be retried.
   const handleSubmit = useCallback(async (autoSubmit = false) => {
     if (submitting) return
     setSubmitting(true)
+    setSubmitError(null)
     clearTimeout(timerRef.current)
     clearTimeout(saveTimer.current)
-    saveQueue.current = {}   // the full answer set is written below
-    const timeTaken = Math.round((Date.now() - startTime.current) / 1000)
+    saveQueue.current = {}   // the full answer set goes with the submit
 
-    const updates = questions.map(q => {
-      const chosen  = answers[q.id] || null
-      const correct = chosen ? q.options.find(o => o.label === chosen)?.is_correct === true : false
-      return { id: q.id, selected_label: chosen, is_correct: correct }
+    const payload = {}
+    for (const q of questions) payload[q.id] = answers[q.id] || null
+
+    const { data, error } = await supabase.rpc('submit_exam', {
+      p_attempt_id: attemptId,
+      p_answers:    payload,
+      p_timed_out:  autoSubmit,
     })
 
-    await Promise.all(updates.map(u =>
-      supabase.from('exam_question_snapshots')
-        .update({ selected_label: u.selected_label, is_correct: u.is_correct }).eq('id', u.id)
-    ))
+    if (error) {
+      const closed = /time window/i.test(error.message || '')
+      setSubmitError({
+        message: closed
+          ? 'The time window for this exam has closed, so it can no longer be submitted. It will be recorded as timed out.'
+          : 'Could not submit your exam — check your internet connection and try again. Your answers are saved.',
+        retryable: !closed,
+        autoSubmit,
+      })
+      setSubmitting(false)
+      return
+    }
 
-    const score = calculateScore(updates)
-    await supabase.from('exam_attempts').update({
-      status:          autoSubmit ? 'timed_out' : 'completed',
-      submitted_at:    new Date().toISOString(),
-      time_taken_secs: timeTaken,
-      correct_answers: score.correct,
-      score_percent:   score.percent,
-    }).eq('id', attemptId).eq('status', 'in_progress')
-
-    setResult({ ...score, timeTaken, status: autoSubmit ? 'timed_out' : 'completed' })
+    setResult({
+      total:     data.total,
+      correct:   data.correct,
+      percent:   Number(data.percent),
+      timeTaken: data.time_taken_secs ?? 0,
+      status:    data.status,
+    })
     setSubmitting(false)
   }, [questions, answers, submitting, attemptId])
 
@@ -245,6 +256,27 @@ export default function ExamRoom() {
           </button>
         </div>
       </header>
+
+      {submitError && (
+        <div className="max-w-3xl mx-auto mt-4 px-4">
+          <div className="p-4 rounded-xl bg-danger/10 border border-danger/20 text-sm text-danger-dark flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="flex items-start gap-2 flex-1">
+              <AlertTriangle size={16} className="flex-shrink-0 mt-0.5" />
+              <span>{submitError.message}</span>
+            </div>
+            {submitError.retryable ? (
+              <button className="btn-danger flex-shrink-0" disabled={submitting}
+                onClick={() => handleSubmit(submitError.autoSubmit)}>
+                {submitting ? 'Submitting…' : 'Try Again'}
+              </button>
+            ) : (
+              <button className="btn-outline flex-shrink-0" onClick={() => navigate('/student')}>
+                Back to Dashboard
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={confirmOpen && !submitting}

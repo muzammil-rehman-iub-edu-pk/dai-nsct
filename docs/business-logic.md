@@ -155,16 +155,22 @@ The landing-page availability check (pre-conditions) uses the `get_active_questi
 | Timer warning | Urgent pulse animation when < 300 seconds (5 minutes) remaining |
 | Auto-submit | Triggered when timer reaches 0 — status set to `timed_out` |
 | Manual submit | Student clicks Submit — status set to `completed` |
-| Double submit | Prevented by `submitting` flag check |
+| Double submit | Prevented by `submitting` flag check client-side, and server-side by `submit_exam` returning the stored result for a finished attempt |
 
 ### Submit Flow
-1. Stop timer
-2. Calculate `timeTaken = (Date.now() - started_at) / 1000`
-3. For each snapshot: determine `selected_label` (from answers state) and `is_correct` (check options JSONB for matching label with `is_correct: true`)
-4. Batch update all snapshots with `selected_label` + `is_correct`
-5. `calculateScore`: count correct, compute `percent = round((correct/total) * 10000) / 100`
-6. Update `exam_attempts`: status, submitted_at, time_taken_secs, correct_answers, score_percent — only if the attempt is still `in_progress`
-7. Show inline results screen (no page navigation)
+Submission is **one request** to the `submit_exam(p_attempt_id, p_answers, p_timed_out)` RPC (`submit_exam.sql`), graded on the server:
+
+1. Client stops the timer and sends `{ snapshot_id: label | null }` for every question
+2. Server checks the attempt belongs to the caller (`get_my_student_id()`) and locks it
+3. Already finished → returns the stored result (idempotent; safe to retry)
+4. Past `exam_window()` (duration + 5 min) → rejected ("time window has closed"); the attempt is later closed by `expire_stale_attempts()`
+5. Saves `selected_label` and grades `is_correct` for all snapshots in one UPDATE; labels not in the snapshot's options are ignored
+6. Status: `timed_out` if the client auto-submitted **or** the server time is past the exam duration, else `completed`
+7. `time_taken_secs = min(now − started_at, duration)`; `score_percent = round(correct / snapshot count × 100, 2)`
+8. Returns `{ status, total, correct, percent, time_taken_secs }`; client shows the inline results screen from it
+9. On failure the client shows an error banner with **Try Again** (answers stay saved); a closed window shows **Back to Dashboard** instead
+
+Before 2026-12-07 the browser graded and sent 101 separate requests, which took up to ~26 s and could leave the page stuck on "Submitting…"
 
 ### Stale Attempt Expiry
 An attempt still `in_progress` after `total_minutes + 5 minutes` (`exam_window()`) is abandoned. `expire_stale_attempts()` grades its saved answers (unanswered = wrong), then sets it to `timed_out` with `submitted_at = started_at + total_minutes` and `time_taken_secs = total_minutes * 60`.
@@ -306,8 +312,7 @@ An attempt still `in_progress` after `total_minutes + 5 minutes` (`exam_window()
         ↓
 [Timer expires OR student clicks Submit]   (abandoned → expire_stale_attempts() → timed_out)
         ↓
-[UPDATE snapshots: selected_label, is_correct]
-[UPDATE exam_attempts: status, submitted_at, time_taken_secs, correct_answers, score_percent]
+[RPC submit_exam: save + grade all snapshots, close the attempt — one request]
         ↓
 [Show results screen]
         ↓
