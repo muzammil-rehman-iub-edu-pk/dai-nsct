@@ -158,19 +158,22 @@ export function compareRegNumbers(a, b) {
 /**
  * parseSectionName — extracts sortable components from IUB section name.
  *
- * Pattern: BSARIN-[Semester]TH-[Number][Shift]
- * Example: BSARIN-7TH-1M
+ * Pattern: [Program]-[Semester]TH-[Number][Shift]
+ *   Program: BSARIN (BS) or BSADARIN (ADP)
+ * Example: BSARIN-7TH-1M, BSADARIN-7TH-1M
  *
  * Sort priority:
  *   1. Semester number (ascending — lower semester first)
- *   2. Section number (1 < 2 < 3)
+ *   2. Program: BS (BSARIN) before ADP (BSADARIN)
  *   3. Shift: Morning (M) before Evening (E)
+ *   4. Section number (1 < 2 < 3)
  */
 export function parseSectionName(name) {
   if (!name || typeof name !== 'string') return null
   const m = name.match(/(\d+)TH-(\d+)([ME])/i)
   if (!m) return null
   return {
+    program:  /^BSADARIN-/i.test(name) ? 1 : 0,
     semester: parseInt(m[1], 10),
     number:   parseInt(m[2], 10),
     shift:    m[3].toUpperCase() === 'M' ? 0 : 1,
@@ -188,8 +191,9 @@ export function compareSectionNames(a, b) {
   if (!pb) return -1
   return (
     pa.semester - pb.semester ||
+    pa.program  - pb.program  ||
     pa.shift    - pb.shift    ||
-    pa.number   - pb.number   
+    pa.number   - pb.number
   )
 }
 

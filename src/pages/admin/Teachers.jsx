@@ -310,7 +310,12 @@ export default function AdminTeachers({ isReadOnly = false }) {
 
   async function deleteTeacher(t) {
     try {
-      await mutator.run(() => dbQuery(supabase.from('teachers').delete().eq('id', t.id)))
+      // delete_teacher.sql: removes the teacher record, profile and login
+      // together (the browser can't delete auth users itself).
+      await mutator.run(async () => {
+        const { error } = await supabase.rpc('delete_teacher', { p_teacher_id: t.id })
+        if (error) throw new Error(error.message)
+      })
       toast('Teacher deleted', 'success')
       await load()
     } catch (err) {
@@ -406,7 +411,7 @@ export default function AdminTeachers({ isReadOnly = false }) {
                         {t.is_active ? <ToggleRight size={14} className="text-success" /> : <ToggleLeft size={14} className="text-ink-faint" />}
                       </button>
                       <button className="btn-ghost p-1.5 text-danger"
-                        onClick={() => setConfirm({ action: () => deleteTeacher(t), msg: `Delete "${t.teacher_name}"?` })}>
+                        onClick={() => setConfirm({ action: () => deleteTeacher(t), msg: `Delete "${t.teacher_name}"? This also removes their login. Their sections become unassigned.` })}>
                         <Trash2 size={14} />
                       </button>
                     </>}

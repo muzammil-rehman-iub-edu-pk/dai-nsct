@@ -313,6 +313,8 @@ They bypass RLS entirely — the `get_my_*` helpers are used inside RLS policies
 | `expire_stale_attempts()` | INTEGER | Grades and sets `timed_out` on every `in_progress` attempt past `exam_window()`; returns count closed. Called by the app via `supabase.rpc` (`expire_stale_attempts.sql`) |
 | `shared_report_exists(p_token)` | BOOLEAN | Share link is valid: token matches, not expired, attempt finished. EXECUTE to `anon`, `authenticated` (`shared_report_access.sql`) |
 | `get_shared_report(p_token, p_password)` | JSONB | Password checked server-side; returns `{attempt:{started_at,time_taken_secs,total_questions,correct_answers,score_percent},questions:[{id,question_order,question_text,options,selected_label,is_correct}]}`, or NULL if the link or password is wrong. Finished attempts only. EXECUTE to `anon`, `authenticated` |
+| `delete_teacher(p_teacher_id)` | VOID | Admin only. Deletes the teacher row, their `teacher` profile and their auth login in one call; sections become unassigned (`delete_teacher.sql`) |
+| `delete_student(p_student_id)` | VOID | Admin only. Deletes the student row (cascading attempts, snapshots, shared reports), their `student` profile and their auth login (`delete_student.sql`) |
 | `get_my_teacher_section_ids()` | SETOF UUID | `SELECT s.id FROM sections s JOIN teachers t ON s.teacher_id = t.id WHERE t.user_id = auth.uid()` |
 
 ---
@@ -416,3 +418,5 @@ Applied in this order:
 15. `lock_student_exam_access.sql` — students: SELECT-only on own `exam_attempts` (`student_read_own_attempts`), SELECT on snapshots of own **finished** attempts only (`student_read_finished_snapshots`); dropped `student_own_attempts`, `student_own_snapshots`, `snapshots_read_own`, `questions_read_student`. **Apply only after the app version using the RPCs is deployed.** Rollback SQL is in the file header
 16. `shared_report_access.sql` — added `shared_report_exists()` and `get_shared_report()` (anon-callable, server-side password check, finished attempts only); dropped `shared_reports_public_read`, which let anyone with the public anon key list every share's token and plaintext password. Shared reports now open for logged-out visitors. Applied 2026-12-07
 17. `teacher_hierarchy.sql` — added `teachers.display_order`, set from the FALL 2026 faculty list; removed Muhammad Altaf Ahmad (teacher record, profile and login). Applied 2026-12-07
+18. `delete_teacher.sql` — added `delete_teacher()` (admin-only RPC). The Teachers page used to delete only the `teachers` row, leaving an orphan profile and login. Applied 2026-12-07
+19. `delete_student.sql` — added `delete_student()` (admin-only RPC); same orphan-login fix for the Students page. Applied 2026-12-07

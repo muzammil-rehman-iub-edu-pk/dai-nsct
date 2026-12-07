@@ -274,9 +274,9 @@ An attempt still `in_progress` after `total_minutes + 5 minutes` (`exam_window()
 
 | Action | Consequence |
 |---|---|
-| Delete student | All their exam_attempts deleted → all their exam_question_snapshots deleted |
+| Delete student | Admin Students page calls `delete_student()`: removes the student record, their `user_profiles` row and login; all their exam_attempts → exam_question_snapshots and shared_reports deleted |
 | Delete subject | All questions in that subject deleted → all snapshots referencing those questions deleted |
-| Delete teacher | sections.teacher_id set to NULL (section stays, unassigned) |
+| Delete teacher | Admin Teachers page calls `delete_teacher()`: removes the teacher record, their `user_profiles` row and login together; sections.teacher_id set to NULL (section stays, unassigned) |
 | Delete user_profile | teachers.user_id or students.user_id set to NULL (record stays, unlinked) |
 | Delete section | BLOCKED if students are assigned |
 | Deactivate question | Excluded from future exams, existing snapshots unaffected |
@@ -401,28 +401,33 @@ Applied in: `Students.jsx` (default sort), `SectionProgress.jsx` (within each se
 
 Sections are sorted by `section_name` using `compareSectionNames()` from `src/utils/formatters.js`.
 
-**Pattern:** `BSARIN-[N]TH-[Num][Shift]`
-**Example:** `BSARIN-7TH-1M`
+**Pattern:** `[Program]-[N]TH-[Num][Shift]`, all upper case
+**Examples:** `BSARIN-7TH-1M` (BS), `BSADARIN-7TH-1M` (ADP)
 
 | Segment | Example | Meaning |
 |---|---|---|
-| BSARIN | BSARIN | Department prefix (fixed) |
+| Program | BSARIN / BSADARIN | `BSARIN-` for BS sections, `BSADARIN-` for ADP sections |
 | NTH | 7TH | Semester number |
 | Num | 1 | Section number within semester |
 | Shift | M | M=Morning, E=Evening |
 
 **Sort priority (ascending):**
 1. Semester number (7TH < 8TH < 9TH)
-2. Section number (1 < 2 < 3)
+2. Program: BS (BSARIN) before ADP (BSADARIN)
 3. Shift: Morning (M=0) before Evening (E=1)
+4. Section number (1 < 2 < 3)
 
-**Example sorted order:**
-1. BSARIN-7TH-1M
-2. BSARIN-7TH-2M
-3. BSARIN-7TH-3M
-4. BSARIN-8TH-1M
-5. BSARIN-8TH-2M
-6. BSARIN-8TH-1E
+Names that don't match the pattern (e.g. `DEMO-SECTION`) go last.
+
+**FALL 2026 sorted order (with teacher):**
+1. BSARIN-7TH-1M, BSARIN-7TH-2M — Syed Adnan Shah Bukhari
+2. BSARIN-7TH-3M, BSARIN-7TH-4M — Mobeen Shahroz
+3. BSARIN-7TH-1E, BSARIN-7TH-2E — Haseeb Ali
+4. BSARIN-7TH-3E, BSARIN-7TH-4E — Saba Tahir
+5. BSADARIN-7TH-1M — Amna Ashraf
+6. BSARIN-8TH-1M — Amna Ashraf
+7. BSARIN-8TH-2M, BSARIN-8TH-3M — Wareesa Sharif
+8. DEMO-SECTION — Muzammil Ur Rehman (test section with DEMO-STUDENT-01)
 
 Applied in: `Sections.jsx` (card grid + sort button), `Students.jsx` (section filter dropdown), `SectionProgress.jsx` (tab buttons + default selection), `teacher/Dashboard.jsx` (sections overview), `admin/Dashboard.jsx` (teacher stats sections).
 

@@ -293,7 +293,12 @@ export default function AdminStudents({ isReadOnly = false }) {
 
   async function deleteStudent(s) {
     try {
-      await mutator.run(() => dbQuery(supabase.from('students').delete().eq('id', s.id)))
+      // delete_student.sql: removes the student record (with their attempts),
+      // profile and login together (the browser can't delete auth users itself).
+      await mutator.run(async () => {
+        const { error } = await supabase.rpc('delete_student', { p_student_id: s.id })
+        if (error) throw new Error(error.message)
+      })
       toast('Student deleted', 'success')
       await load()
     } catch (err) { toast(err.message, 'error') }
@@ -391,7 +396,7 @@ export default function AdminStudents({ isReadOnly = false }) {
                         {s.is_active ? <ToggleRight size={14} className="text-success" /> : <ToggleLeft size={14} className="text-ink-faint" />}
                       </button>
                       <button className="btn-ghost p-1.5 text-danger"
-                        onClick={() => setConfirm({ action: () => deleteStudent(s), msg: `Delete "${s.student_name}"?` })}>
+                        onClick={() => setConfirm({ action: () => deleteStudent(s), msg: `Delete "${s.student_name}"? This also removes their login and all their exam attempts.` })}>
                         <Trash2 size={14} />
                       </button>
                     </>}
