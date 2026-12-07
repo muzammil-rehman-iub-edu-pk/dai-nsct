@@ -28,6 +28,7 @@ export default function ExamRoom() {
   const timerRef  = useRef(null)
   const saveQueue = useRef({})           // { snapshotId: label } waiting to be saved
   const saveTimer = useRef(null)
+  const attemptRef = useRef(null)        // attempt id for save callbacks (avoids stale state)
 
   useEffect(() => {
     loadQuestions().catch(() => navigate('/student'))
@@ -76,20 +77,20 @@ export default function ExamRoom() {
     }
     if (!id) { navigate('/student'); return }
 
-    const [attempt, cfg, data] = await Promise.all([
-      dbQuery(supabase.from('exam_attempts').select('id, status, started_at').eq('id', id).single()),
+    // get_exam_questions (exam_rpcs.sql) returns the caller's own attempt
+    // with options WITHOUT is_correct — the answer key stays on the server.
+    const [res, cfg] = await Promise.all([
+      supabase.rpc('get_exam_questions', { p_attempt_id: id }),
       dbQuery(supabase.from('exam_settings').select('total_minutes').single()),
-      dbQuery(supabase.from('exam_question_snapshots')
-        .select('*').eq('attempt_id', id).order('question_order')),
     ])
+    if (res.error) throw new Error(res.error.message)
+    const attempt = res.data
     // Already submitted or expired — don't reopen it.
     if (attempt.status !== 'in_progress') { navigate('/student'); return }
 
     setAttemptId(id)
-    const normalized = (data || []).map(q => ({
-      ...q,
-      options: typeof q.options === 'string' ? JSON.parse(q.options) : q.options,
-    }))
+    attemptRef.current = id
+    const normalized = attempt.questions || []
     setQuestions(normalized)
     const saved = {}
     for (const q of normalized) { if (q.selected_label) saved[q.id] = q.selected_label }
@@ -102,15 +103,14 @@ export default function ExamRoom() {
     setLoading(false)
   }
 
-  // Save queued answers to the DB (fire-and-forget; submit re-saves everything).
+  // Save queued answers in one save_answers call (fire-and-forget;
+  // submit re-sends the full answer set anyway).
   function flushSaves() {
     const batch = saveQueue.current
     saveQueue.current = {}
-    for (const [snapshotId, label] of Object.entries(batch)) {
-      supabase.from('exam_question_snapshots')
-        .update({ selected_label: label }).eq('id', snapshotId)
-        .then(({ error }) => { if (error) console.error('Auto-save error:', error) })
-    }
+    if (!attemptRef.current || !Object.keys(batch).length) return
+    supabase.rpc('save_answers', { p_attempt_id: attemptRef.current, p_answers: batch })
+      .then(({ error }) => { if (error) console.error('Auto-save error:', error) })
   }
 
   function handleAnswer(snapshotId, label) {

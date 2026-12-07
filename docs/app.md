@@ -185,14 +185,13 @@ RLS grants teachers SELECT on all records in these tables (via `teacher_readonly
 
 ### Exam Landing (`src/pages/student/ExamLanding.jsx`)
 - Subject distribution preview, exam rules
-- Validates: active subjects exist + enough questions (counts from `get_active_question_counts()` RPC; falls back to a paginated direct read if the RPC is missing)
-- Start: inserts the `in_progress` attempt **first** (required by the questions RLS policy), reads all active questions in pages of 1000, builds via `buildWeightedExam` + `prepareQuestion`, inserts snapshots, navigates to ExamRoom
-- If the build fails after the attempt is created, the attempt is deleted
+- Validates: active subjects exist + enough questions (counts from `get_active_question_counts()` RPC)
+- Start: one `start_exam()` RPC call — the server builds the exam (or returns the open attempt) and the page navigates to ExamRoom with the returned id
 - On load: calls `expire_stale_attempts()`; if the student has an in-window `in_progress` attempt, shows its remaining time and the button becomes **Resume Exam**
 
 ### Exam Room (`src/pages/student/ExamRoom.jsx`)
 - Sticky header: progress bar, timer, submit button
-- Free navigation, debounced 800ms auto-save of each answer (flushed on tab hide/close); "Leave site?" warning while open
+- Questions from `get_exam_questions` (no `is_correct`); free navigation, debounced 800ms auto-save via `save_answers` (flushed on tab hide/close); "Leave site?" warning while open
 - Resumable: attempt from location.state or the student's latest `in_progress` attempt; saved answers restored; timer computed from `started_at`
 - Refuses (redirects) attempts that are no longer `in_progress`
 - Submit calls the `submit_exam` RPC once (server grades); on failure shows an error banner with **Try Again**

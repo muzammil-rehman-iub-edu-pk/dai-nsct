@@ -21,6 +21,8 @@ export function shuffle(arr) {
 }
 
 // ─── Weighted exam builder ───────────────────────────────────────────────────
+// NOTE: no longer used by the app — exams are built server-side by the
+// start_exam() RPC (exam_rpcs.sql). Kept for reference.
 export function buildWeightedExam(subjectQuestions, totalNeeded) {
   const available = subjectQuestions.filter(s => s.questions.length > 0)
   if (!available.length) return []

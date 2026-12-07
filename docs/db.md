@@ -305,6 +305,9 @@ They bypass RLS entirely — the `get_my_*` helpers are used inside RLS policies
 | `get_active_question_counts()` | TABLE(subject_id, question_count) | Active question count per active subject — count-only, lets students see exam availability without SELECT on `questions` (`fix_exam_start.sql`). EXECUTE granted to `authenticated` only |
 | `exam_window()` | INTERVAL | `total_minutes` from exam_settings + 5 minutes — how long an attempt may stay `in_progress` |
 | `has_active_exam()` | BOOLEAN | Current student has an `in_progress` attempt with `started_at > now() - exam_window()`. Used by `questions_read_student` |
+| `start_exam()` | UUID | Builds a weighted, shuffled exam server-side for the calling student and returns the attempt id; returns the open in-window attempt instead if one exists (`exam_rpcs.sql`) |
+| `get_exam_questions(p_attempt_id)` | JSONB | Caller's own attempt `{id,status,started_at,questions:[{id,question_order,question_text,selected_label,options:[{label,text}]}]}` — no `is_correct`; empty list once finished |
+| `save_answers(p_attempt_id, p_answers)` | INTEGER | Saves `{snapshot_id: label}` for the caller's own open in-window attempt; ignores labels not in the options; returns rows saved |
 | `submit_exam(p_attempt_id, p_answers, p_timed_out)` | JSONB | Saves + grades all snapshots of the caller's own `in_progress` attempt and closes it in one call; idempotent; rejects after `exam_window()`. Returns `{status,total,correct,percent,time_taken_secs,already_submitted}` (`submit_exam.sql`) |
 | `expire_stale_attempts()` | INTEGER | Grades and sets `timed_out` on every `in_progress` attempt past `exam_window()`; returns count closed. Called by the app via `supabase.rpc` (`expire_stale_attempts.sql`) |
 | `get_my_teacher_section_ids()` | SETOF UUID | `SELECT s.id FROM sections s JOIN teachers t ON s.teacher_id = t.id WHERE t.user_id = auth.uid()` |
@@ -406,3 +409,5 @@ Applied in this order:
 11. `fix_exam_start.sql` — added `get_active_question_counts()` RPC and re-created `questions_read_student` (REC 7) so students can read questions only during an in-progress attempt. Pairs with the ExamLanding change that creates the attempt before reading questions; the app falls back to a direct read if the RPC is missing, so deploy order doesn't matter
 12. `expire_stale_attempts.sql` — added `exam_window()`, `has_active_exam()`, `expire_stale_attempts()`; time-limited `questions_read_student`; closed 154 abandoned attempts. Applied 2026-12-07
 13. `submit_exam.sql` — added `submit_exam()` RPC: one-request, server-graded submission used by ExamRoom. Applied 2026-12-07
+14. `exam_rpcs.sql` — added `start_exam()`, `get_exam_questions()`, `save_answers()` (additive, no policy changes). Applied 2026-12-07
+15. `lock_student_exam_access.sql` — students: SELECT-only on own `exam_attempts` (`student_read_own_attempts`), SELECT on snapshots of own **finished** attempts only (`student_read_finished_snapshots`); dropped `student_own_attempts`, `student_own_snapshots`, `snapshots_read_own`, `questions_read_student`. **Apply only after the app version using the RPCs is deployed.** Rollback SQL is in the file header

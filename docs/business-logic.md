@@ -110,32 +110,21 @@ Current live values: 100 questions, 100 minutes, show_results = true.
 - Total active questions across all active subjects must be >= `total_questions` setting
 - If pre-conditions fail, start button is disabled with explanation
 
-### Step 1: Weighted Allocation (`buildWeightedExam`)
-1. Filter subjects to only those with `is_active = true` AND have at least 1 active question
-2. Calculate total weight of available subjects
-3. Allocate questions proportionally: `allocated = round((weightage / totalWeight) * totalNeeded)`
-4. Fix rounding drift: difference applied to the largest subject
-5. First pass: shuffle each subject's question pool, take up to `allocated` per subject, track shortage
-6. Second pass: fill shortage from subjects that have spare questions beyond their allocation
-7. Final shuffle of all selected questions
+Since 2026-12-07 the exam is built **on the server** by the `start_exam()` RPC (`exam_rpcs.sql`). The browser never sees the question bank or the answer key, and cannot insert its own exam.
 
-### Step 2: Snapshot Preparation (`prepareQuestion`)
-For each selected question:
-1. Build options array from `option_a` (correct) + `option_b–e` (wrong), filter out null/empty
-2. Fisher-Yates shuffle the options array
-3. Assign labels A, B, C, D, E to shuffled positions
-4. Return snapshot object: `{ question_id, question_text, options: [{label, text, is_correct}], question_order, selected_label: null, is_correct: null }`
+### `start_exam()` — one transaction
+1. Caller must be a student; serialized per student (advisory lock) so a double click can't create two attempts
+2. If the student has an `in_progress` attempt inside `exam_window()`, that attempt's id is returned (resume, no new attempt)
+3. Allocation over subjects that are active **and** have active questions: `allocated = round(weightage / totalWeight × N)`; rounding drift goes to the largest allocation
+4. First pass: random pick (`ORDER BY random()`) of up to `allocated` active questions per subject
+5. Second pass: shortage filled randomly from any remaining active question in those subjects
+6. Fewer than N available → error ("Only X questions available, but N required")
+7. Insert the `exam_attempts` row (`in_progress`, `total_questions` = count) and one snapshot per question: random `question_order`; options built from `option_a` (correct) + `option_b–e` (non-empty), shuffled and relabelled A–E as `[{label, text, is_correct}]`
+8. Returns the attempt id; the client navigates to ExamRoom with `{ attemptId, settings }`
 
-### Order of operations (ExamLanding `startExam`)
-The attempt is created **before** questions are read, because the `questions_read_student` RLS policy only lets a student read questions while they have an `in_progress` attempt.
+Verified 2026-12-07 by a rolled-back dry run as the demo student: 100 questions, exactly one correct option each, distribution 41/11/11/11/6/6/4/3/3/2/2 matching the weights.
 
-1. Insert `exam_attempts` row with `status = 'in_progress'`, `total_questions = settings.total_questions`
-2. Read all active questions for active subjects, paginated in pages of 1000 (Supabase default max-rows)
-3. Run Step 1 (`buildWeightedExam`) and Step 2 (`prepareQuestion`)
-4. Insert all `exam_question_snapshots` rows (one per question)
-5. If fewer questions were selected than requested, update `exam_attempts.total_questions` to the actual count
-6. If any of steps 2–5 fails, delete the attempt so no empty `in_progress` attempt is left behind
-7. Navigate to ExamRoom with `{ attemptId, settings }` in location.state
+(The old client-side `buildWeightedExam` / `prepareQuestion` in `src/lib/examEngine.js` are no longer used.)
 
 The landing-page availability check (pre-conditions) uses the `get_active_question_counts()` RPC, which returns counts only.
 
@@ -146,8 +135,8 @@ The landing-page availability check (pre-conditions) uses the `get_active_questi
 | Rule | Detail |
 |---|---|
 | Entry | `attemptId` from location.state, or else the student's latest `in_progress` attempt; none, or attempt no longer `in_progress` → redirect to `/student` |
-| Questions source | Loaded from `exam_question_snapshots` ordered by `question_order` |
-| Answer recording | Each selection queued and saved to `exam_question_snapshots.selected_label` after an 800ms debounce; pending saves are flushed when the tab is hidden or closed. (Before 2026-12-07 nothing was saved until submit, so a reload lost every answer.) |
+| Questions source | `get_exam_questions(attempt_id)` RPC — the caller's own attempt, options **without** `is_correct` |
+| Answer recording | Each selection queued and saved via the `save_answers(attempt_id, {snapshot_id: label})` RPC after an 800ms debounce (one request per batch; labels not in the options are ignored; rejected once the attempt is closed or past `exam_window()`); pending saves are flushed when the tab is hidden or closed. (Before 2026-12-07 nothing was saved until submit, so a reload lost every answer.) |
 | Resume | Reloading, or returning via Take Exam → **Resume Exam**, reopens the same attempt with saved answers restored. A new attempt cannot be started while one is still in its time window |
 | Leave warning | Browser "Leave site?" prompt while an exam is open |
 | Navigation | Free navigation — student can go back and change answers at any time |
@@ -264,7 +253,10 @@ An attempt still `in_progress` after `total_minutes + 5 minutes` (`exam_window()
 
 ### What student CANNOT do
 - See other students' data (RLS)
-- Access questions table outside an exam (RLS allows SELECT only while the student has an `in_progress` attempt inside its time window — `has_active_exam()`)
+- Read the `questions` table at all (no student policy after `lock_student_exam_access.sql`)
+- Insert, update or delete `exam_attempts` or `exam_question_snapshots` directly — only SELECT on own attempts, and on snapshots of own **finished** attempts. All writes go through `start_exam`, `save_answers`, `submit_exam`, `expire_stale_attempts`
+- See `is_correct` during an exam (`get_exam_questions` strips it; snapshots are readable only after the attempt is finished)
+- Change `started_at`, scores or status, or forge options
 - Access ExamReview if show_results_to_students = false
 - Dismiss the force-password-change modal (required=true, no close button)
 - Submit an exam twice (submitting flag + status check)
