@@ -159,7 +159,7 @@ Access control is entirely at the database level. The app never filters data man
 ### SECURITY DEFINER Functions
 Used inside policies to avoid infinite recursion (policies calling tables that have their own policies).
 
-All 13 SECURITY DEFINER functions bypass RLS, run as DB owner:
+All 15 SECURITY DEFINER functions bypass RLS, run as DB owner:
 - `get_my_role()` — returns current user's role
 - `get_my_teacher_id()` — returns current teacher's id
 - `get_my_student_id()` — returns current student's id
@@ -173,6 +173,7 @@ All 13 SECURITY DEFINER functions bypass RLS, run as DB owner:
 - `start_exam()` — builds the exam server-side; called from ExamLanding
 - `get_exam_questions(p_attempt_id)` — exam questions without the answer key; called from ExamRoom
 - `save_answers(p_attempt_id, p_answers)` — answer auto-save; called from ExamRoom
+- `shared_report_exists(p_token)` / `get_shared_report(p_token, p_password)` — public share link check and server-side password check; callable by `anon`; called from SharedReport
 
 All have `SET search_path TO 'public'` — protected against search_path injection.
 
@@ -288,6 +289,7 @@ Authentication → Providers → Email → disable "Confirm email"
 | ExamRoom never saved answers before submit (`useExam` auto-save was unused); a reload lost all answers and reset the timer, so students started over. 154 attempts were left `in_progress`, and each kept read access to the whole question bank | ExamRoom now auto-saves, resumes the same attempt, times from `started_at`; `expire_stale_attempts.sql` time-limits question access and closes abandoned attempts |
 | Question reads capped at 1000 rows (Supabase default max-rows) — exam pool and counts only saw part of the 4,732-question bank | ExamLanding pages through `questions` with `.order('id').range()` |
 | `start_exam()` failed for every student on the live site with "UPDATE requires a WHERE clause": Supabase's **safeupdate** blocks UPDATE/DELETE without WHERE on API requests, including statements inside functions. The SQL Editor is not affected, so dry runs there passed | `exam_rpcs.sql` — added `WHERE true` to the `_alloc` UPDATE. **Every UPDATE/DELETE in a function called via `supabase.rpc()` needs a WHERE clause**, and RPCs must be tested through the app/API, not only in the SQL Editor |
+| Shared report links didn't open for logged-out visitors (the page read `exam_attempts` / snapshots directly, which anon can't), and `shared_reports_public_read` let anyone with the anon key read every token and plaintext password | `shared_report_access.sql` — `shared_report_exists()` + `get_shared_report()` RPCs with server-side password check; public read policy dropped |
 | UserPasswords page showed empty list for admin | Missing `supabase` import after refactor — re-added import to `UserPasswords.jsx` |
 
 ---
@@ -322,4 +324,4 @@ Authentication → Providers → Email → disable "Confirm email"
 | exam_settings | Full | Read only | Read only | None |
 | exam_attempts | Full | All rows (SELECT only) | Own rows (SELECT only; writes via RPCs) | None |
 | exam_question_snapshots | Full | Own section students (SELECT) | Own **finished** attempts (SELECT); live exam via `get_exam_questions` | None |
-| shared_reports | Full | Own section students' attempts (ALL) | Own attempts (INSERT + SELECT) | SELECT by token |
+| shared_reports | Full | Own section students' attempts (ALL) | Own attempts (INSERT + SELECT) | None (link + password via `get_shared_report`) |

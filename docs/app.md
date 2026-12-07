@@ -206,7 +206,7 @@ RLS grants teachers SELECT on all records in these tables (via `teacher_readonly
 
 ### Shared Report (`src/pages/SharedReport.jsx`)
 - Route: `/report/:token` — fully public
-- Password gate → loads attempt + snapshots on correct password
+- Link checked with `shared_report_exists`; password gate → `get_shared_report(token, password)` checks the password on the server and returns the attempt + snapshots (works logged out)
 - Full question review with correct/wrong/skipped indicators
 
 ---

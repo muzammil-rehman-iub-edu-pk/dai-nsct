@@ -346,6 +346,8 @@ An attempt still `in_progress` after `total_minutes + 5 minutes` (`exam_window()
 - Public URL format: `{app_origin}/report/{token}`
 - The URL is fully public — no login required to access
 - Anyone with the URL must enter the correct password to view the report
+- The password is checked on the server (`get_shared_report`); visitors never read `shared_reports` directly
+- Only finished attempts can be opened through a share link
 - Wrong password shows: "Incorrect password. Please try again."
 - Invalid or expired token shows: "Report Not Found" screen
 - Report shows full exam review: all questions, correct/wrong/skipped indicators, score summary

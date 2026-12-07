@@ -16,7 +16,7 @@ function PasswordGate({ onUnlock }) {
     if (!password.trim()) { setError('Password is required.'); return }
     setLoading(true)
     setError('')
-    // Pass password up — parent verifies against hash
+    // Parent checks it on the server (get_shared_report)
     const ok = await onUnlock(password.trim())
     if (!ok) {
       setError('Incorrect password. Please try again.')
@@ -189,60 +189,28 @@ function ReportView({ attempt, questions }) {
 export default function SharedReport() {
   const { token } = useParams()
   const [status,    setStatus]    = useState('loading') // loading | gate | unlocked | invalid
-  const [report,    setReport]    = useState(null)
   const [attempt,   setAttempt]   = useState(null)
   const [questions, setQuestions] = useState([])
 
   useEffect(() => { fetchReport() }, [token])
 
+  // Both lookups run on the server (shared_report_access.sql), so they work
+  // for logged-out visitors and the password never reaches the browser.
   async function fetchReport() {
-    try {
-      // Fetch report by token (public read policy allows anon)
-      const { data, error } = await supabase
-        .from('shared_reports')
-        .select('*')
-        .eq('token', token)
-        .single()
-
-      if (error || !data) { setStatus('invalid'); return }
-
-      // Check expiry
-      if (data.expires_at && new Date(data.expires_at) < new Date()) {
-        setStatus('invalid'); return
-      }
-
-      setReport(data)
-      setStatus('gate')
-    } catch {
-      setStatus('invalid')
-    }
+    const { data, error } = await supabase.rpc('shared_report_exists', { p_token: token })
+    setStatus(!error && data ? 'gate' : 'invalid')
   }
 
   async function handleUnlock(password) {
-    // Simple comparison against stored plain password
-    // (In production you'd use bcrypt — here we compare plain for simplicity
-    //  since Supabase Edge Functions don't have bcrypt easily available client-side)
-    if (password !== report.password_plain) return false
-
-    try {
-      // Fetch attempt + snapshots
-      const [att, snaps] = await Promise.all([
-        supabase.from('exam_attempts').select('*').eq('id', report.attempt_id).single(),
-        supabase.from('exam_question_snapshots').select('*').eq('attempt_id', report.attempt_id).order('question_order'),
-      ])
-
-      if (att.error || !att.data) return false
-
-      setAttempt(att.data)
-      setQuestions((snaps.data || []).map(q => ({
-        ...q,
-        options: typeof q.options === 'string' ? JSON.parse(q.options) : q.options,
-      })))
-      setStatus('unlocked')
-      return true
-    } catch {
-      return false
-    }
+    const { data, error } = await supabase.rpc('get_shared_report', { p_token: token, p_password: password })
+    if (error || !data) return false
+    setAttempt(data.attempt)
+    setQuestions((data.questions || []).map(q => ({
+      ...q,
+      options: typeof q.options === 'string' ? JSON.parse(q.options) : q.options,
+    })))
+    setStatus('unlocked')
+    return true
   }
 
   if (status === 'loading') {

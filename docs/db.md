@@ -183,7 +183,7 @@ Password-protected public report links. One row per shared attempt (idempotent �
 RLS policies on shared_reports:
 - `shared_reports_student_own` — authenticated students can INSERT/SELECT their own attempt's reports
 - `shared_reports_admin` — admin full access
-- `shared_reports_public_read` — anon role can SELECT by token (for password gate page)
+- ~~`shared_reports_public_read`~~ — dropped by `shared_report_access.sql`. Anon has no table access; the public page uses `shared_report_exists()` / `get_shared_report()`
 - `shared_reports_teacher` — teachers can INSERT/SELECT/UPDATE/DELETE reports for attempts belonging to their section students
 
 ---
@@ -310,6 +310,8 @@ They bypass RLS entirely — the `get_my_*` helpers are used inside RLS policies
 | `save_answers(p_attempt_id, p_answers)` | INTEGER | Saves `{snapshot_id: label}` for the caller's own open in-window attempt; ignores labels not in the options; returns rows saved |
 | `submit_exam(p_attempt_id, p_answers, p_timed_out)` | JSONB | Saves + grades all snapshots of the caller's own `in_progress` attempt and closes it in one call; idempotent; rejects after `exam_window()`. Returns `{status,total,correct,percent,time_taken_secs,already_submitted}` (`submit_exam.sql`) |
 | `expire_stale_attempts()` | INTEGER | Grades and sets `timed_out` on every `in_progress` attempt past `exam_window()`; returns count closed. Called by the app via `supabase.rpc` (`expire_stale_attempts.sql`) |
+| `shared_report_exists(p_token)` | BOOLEAN | Share link is valid: token matches, not expired, attempt finished. EXECUTE to `anon`, `authenticated` (`shared_report_access.sql`) |
+| `get_shared_report(p_token, p_password)` | JSONB | Password checked server-side; returns `{attempt:{started_at,time_taken_secs,total_questions,correct_answers,score_percent},questions:[{id,question_order,question_text,options,selected_label,is_correct}]}`, or NULL if the link or password is wrong. Finished attempts only. EXECUTE to `anon`, `authenticated` |
 | `get_my_teacher_section_ids()` | SETOF UUID | `SELECT s.id FROM sections s JOIN teachers t ON s.teacher_id = t.id WHERE t.user_id = auth.uid()` |
 
 ---
@@ -411,3 +413,4 @@ Applied in this order:
 13. `submit_exam.sql` — added `submit_exam()` RPC: one-request, server-graded submission used by ExamRoom. Applied 2026-12-07
 14. `exam_rpcs.sql` — added `start_exam()`, `get_exam_questions()`, `save_answers()` (additive, no policy changes). Applied 2026-12-07. `start_exam()` re-applied the same day with `WHERE true` on its temp-table UPDATE (Supabase safeupdate rejects WHERE-less UPDATE/DELETE from API calls, even inside functions)
 15. `lock_student_exam_access.sql` — students: SELECT-only on own `exam_attempts` (`student_read_own_attempts`), SELECT on snapshots of own **finished** attempts only (`student_read_finished_snapshots`); dropped `student_own_attempts`, `student_own_snapshots`, `snapshots_read_own`, `questions_read_student`. **Apply only after the app version using the RPCs is deployed.** Rollback SQL is in the file header
+16. `shared_report_access.sql` — added `shared_report_exists()` and `get_shared_report()` (anon-callable, server-side password check, finished attempts only); dropped `shared_reports_public_read`, which let anyone with the public anon key list every share's token and plaintext password. Shared reports now open for logged-out visitors. Applied 2026-12-07
