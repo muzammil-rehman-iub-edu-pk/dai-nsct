@@ -278,7 +278,7 @@ Authentication → Providers → Email → disable "Confirm email"
 | 42P17 infinite recursion on RLS policies | `fix_rls_recursion.sql` — replaced inline subqueries with SECURITY DEFINER functions |
 | subjects/questions policies using non-SECURITY DEFINER get_my_role() | `fix_questions_subjects_rls.sql` — recreated policies using updated function |
 | Students couldn't read snapshots for review page | `add_show_results_setting.sql` — added `snapshots_read_own` policy |
-| Duplicate student snapshot policies | Not fixed — `recommendations.sql` was never applied. `student_own_snapshots` is still live and is what lets students save answers; don't drop it without adding a student UPDATE policy |
+| Duplicate student snapshot policies | `lock_student_exam_access.sql` — dropped `student_own_snapshots` and `snapshots_read_own`; replaced by the single `student_read_finished_snapshots` (answers are saved through `save_answers()`) |
 | exam_settings.updated_by FK is NO ACTION | Not fixed — `recommendations.sql` (REC 2) was never applied |
 | Teachers could only see own row / own sections / own section students | `teacher_readonly_rls.sql` — added read-all SELECT policies for teachers on teachers, sections, students, exam_attempts |
 | Teachers couldn't INSERT into shared_reports for student attempts | `teacher_shared_reports_rls.sql` — added ALL policy for teachers scoped to their section students |
@@ -287,6 +287,7 @@ Authentication → Providers → Email → disable "Confirm email"
 | Exam submit sent 101 requests (one per snapshot + attempt) and graded in the browser — up to ~26 s, and a failed request left the page stuck on "Submitting…" | `submit_exam.sql` — single RPC that saves, grades and closes the attempt server-side; ExamRoom shows a Try Again banner on failure |
 | ExamRoom never saved answers before submit (`useExam` auto-save was unused); a reload lost all answers and reset the timer, so students started over. 154 attempts were left `in_progress`, and each kept read access to the whole question bank | ExamRoom now auto-saves, resumes the same attempt, times from `started_at`; `expire_stale_attempts.sql` time-limits question access and closes abandoned attempts |
 | Question reads capped at 1000 rows (Supabase default max-rows) — exam pool and counts only saw part of the 4,732-question bank | ExamLanding pages through `questions` with `.order('id').range()` |
+| `start_exam()` failed for every student on the live site with "UPDATE requires a WHERE clause": Supabase's **safeupdate** blocks UPDATE/DELETE without WHERE on API requests, including statements inside functions. The SQL Editor is not affected, so dry runs there passed | `exam_rpcs.sql` — added `WHERE true` to the `_alloc` UPDATE. **Every UPDATE/DELETE in a function called via `supabase.rpc()` needs a WHERE clause**, and RPCs must be tested through the app/API, not only in the SQL Editor |
 | UserPasswords page showed empty list for admin | Missing `supabase` import after refactor — re-added import to `UserPasswords.jsx` |
 
 ---

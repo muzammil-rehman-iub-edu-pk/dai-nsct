@@ -64,7 +64,8 @@ BEGIN
     RAISE EXCEPTION 'No active subjects with questions are configured' USING ERRCODE = 'P0001';
   END IF;
 
-  UPDATE _alloc SET allocated = ROUND(weightage / v_total_w * v_n)::INTEGER;
+  -- WHERE true: Supabase's safeupdate blocks WHERE-less UPDATEs from the API.
+  UPDATE _alloc SET allocated = ROUND(weightage / v_total_w * v_n)::INTEGER WHERE true;
   SELECT v_n - SUM(allocated) INTO v_drift FROM _alloc;
   IF v_drift <> 0 THEN
     UPDATE _alloc SET allocated = GREATEST(0, allocated + v_drift)
