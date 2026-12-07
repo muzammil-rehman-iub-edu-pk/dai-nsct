@@ -4,13 +4,16 @@ import { supabase } from '../../lib/supabase'
 import { dbQuery } from '../../lib/db'
 import { calculateScore } from '../../lib/examEngine'
 import { Spinner } from '../../components/ui/Spinner'
+import { useAuth } from '../../contexts/AuthContext'
 import { Clock, ChevronLeft, ChevronRight, CheckCircle, AlertTriangle, Flag, Award } from 'lucide-react'
 
 export default function ExamRoom() {
   const location  = useLocation()
   const navigate  = useNavigate()
-  const { attemptId, settings } = location.state || {}
+  const { user }  = useAuth()
+  const stateAttemptId = location.state?.attemptId
 
+  const [attemptId, setAttemptId]   = useState(stateAttemptId || null)
   const [questions, setQuestions]   = useState([])
   const [answers, setAnswers]       = useState({})
   const [current, setCurrent]       = useState(0)
@@ -18,12 +21,14 @@ export default function ExamRoom() {
   const [loading, setLoading]       = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult]         = useState(null)
-  const startTime = useRef(Date.now())
+  const startTime = useRef(Date.now())   // replaced by the attempt's started_at on load
   const timerRef  = useRef(null)
+  const saveQueue = useRef({})           // { snapshotId: label } waiting to be saved
+  const saveTimer = useRef(null)
 
   useEffect(() => {
-    if (!attemptId) { navigate('/student'); return }
-    loadQuestions()
+    loadQuestions().catch(() => navigate('/student'))
+    return () => { clearTimeout(saveTimer.current); flushSaves() }
   }, [])
 
   // Countdown — 1 second tick (legitimate timer use)
@@ -34,11 +39,43 @@ export default function ExamRoom() {
     return () => clearTimeout(timerRef.current)
   }, [timeLeft])
 
+  // Warn before closing/reloading mid-exam, and push pending answers out.
+  useEffect(() => {
+    if (loading || result) return
+    const onBeforeUnload = (e) => { flushSaves(); e.preventDefault(); e.returnValue = '' }
+    const onHide = () => { if (document.visibilityState === 'hidden') flushSaves() }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+  }, [loading, result])
+
   async function loadQuestions() {
-    const data = await dbQuery(
-      supabase.from('exam_question_snapshots')
-        .select('*').eq('attempt_id', attemptId).order('question_order')
-    )
+    // Resolve the attempt: from navigation state, else the student's open attempt.
+    let id = stateAttemptId
+    if (!id) {
+      const stu = await dbQuery(supabase.from('students').select('id').eq('user_id', user.id).single())
+      const open = await dbQuery(
+        supabase.from('exam_attempts').select('id')
+          .eq('student_id', stu.id).eq('status', 'in_progress')
+          .order('started_at', { ascending: false }).limit(1)
+      )
+      id = open?.[0]?.id
+    }
+    if (!id) { navigate('/student'); return }
+
+    const [attempt, cfg, data] = await Promise.all([
+      dbQuery(supabase.from('exam_attempts').select('id, status, started_at').eq('id', id).single()),
+      dbQuery(supabase.from('exam_settings').select('total_minutes').single()),
+      dbQuery(supabase.from('exam_question_snapshots')
+        .select('*').eq('attempt_id', id).order('question_order')),
+    ])
+    // Already submitted or expired — don't reopen it.
+    if (attempt.status !== 'in_progress') { navigate('/student'); return }
+
+    setAttemptId(id)
     const normalized = (data || []).map(q => ({
       ...q,
       options: typeof q.options === 'string' ? JSON.parse(q.options) : q.options,
@@ -47,18 +84,38 @@ export default function ExamRoom() {
     const saved = {}
     for (const q of normalized) { if (q.selected_label) saved[q.id] = q.selected_label }
     setAnswers(saved)
-    setTimeLeft((settings?.total_minutes || 100) * 60)
+
+    // Timer runs from when the attempt started, so a reload doesn't reset it.
+    startTime.current = new Date(attempt.started_at).getTime()
+    const elapsed = Math.max(0, Math.floor((Date.now() - startTime.current) / 1000))
+    setTimeLeft(Math.max(0, (cfg?.total_minutes || 100) * 60 - elapsed))
     setLoading(false)
+  }
+
+  // Save queued answers to the DB (fire-and-forget; submit re-saves everything).
+  function flushSaves() {
+    const batch = saveQueue.current
+    saveQueue.current = {}
+    for (const [snapshotId, label] of Object.entries(batch)) {
+      supabase.from('exam_question_snapshots')
+        .update({ selected_label: label }).eq('id', snapshotId)
+        .then(({ error }) => { if (error) console.error('Auto-save error:', error) })
+    }
   }
 
   function handleAnswer(snapshotId, label) {
     setAnswers(a => ({ ...a, [snapshotId]: label }))
+    saveQueue.current[snapshotId] = label
+    clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(flushSaves, 800)
   }
 
   const handleSubmit = useCallback(async (autoSubmit = false) => {
     if (submitting) return
     setSubmitting(true)
     clearTimeout(timerRef.current)
+    clearTimeout(saveTimer.current)
+    saveQueue.current = {}   // the full answer set is written below
     const timeTaken = Math.round((Date.now() - startTime.current) / 1000)
 
     const updates = questions.map(q => {
@@ -79,11 +136,11 @@ export default function ExamRoom() {
       time_taken_secs: timeTaken,
       correct_answers: score.correct,
       score_percent:   score.percent,
-    }).eq('id', attemptId)
+    }).eq('id', attemptId).eq('status', 'in_progress')
 
     setResult({ ...score, timeTaken, status: autoSubmit ? 'timed_out' : 'completed' })
     setSubmitting(false)
-  }, [questions, answers, submitting])
+  }, [questions, answers, submitting, attemptId])
 
   function fmtTime(secs) {
     if (secs === null) return '--:--'

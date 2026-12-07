@@ -61,7 +61,7 @@ Extends Supabase `auth.users`. One row per authenticated user.
 | teacher_id | UUID | YES | — | FK → teachers(id) SET NULL |
 | is_active | BOOLEAN | YES | true | |
 | created_at | TIMESTAMPTZ | YES | now() | |
-| updated_at | TIMESTAMPTZ | YES | now() | Added via recommendations.sql |
+| updated_at | TIMESTAMPTZ | YES | now() | REC 10 in recommendations.sql — **not live**: `recommendations.sql` was never applied (verified 2026-12-07) |
 
 ---
 
@@ -163,7 +163,7 @@ Tamper-proof per-attempt question record. One row per question per attempt.
 | selected_label | TEXT | YES | — | Student's answer: A/B/C/D/E or null |
 | is_correct | BOOLEAN | YES | — | Null until submitted |
 | question_order | INT | NO | — | Display order for this student |
-| subject_id | UUID | YES | — | FK → subjects(id) SET NULL (added via recommendations.sql) |
+| subject_id | UUID | YES | — | REC 8 in recommendations.sql — **not live**: `recommendations.sql` was never applied (verified 2026-12-07) |
 
 ---
 
@@ -231,8 +231,7 @@ RLS policies on shared_reports:
 | exam_attempts | student_id | students.id | CASCADE |
 | exam_question_snapshots | attempt_id | exam_attempts.id | CASCADE |
 | exam_question_snapshots | question_id | questions.id | CASCADE |
-| exam_question_snapshots | subject_id | subjects.id | SET NULL |
-| exam_settings | updated_by | user_profiles.id | SET NULL |
+| exam_settings | updated_by | user_profiles.id | NO ACTION (REC 2 → SET NULL not applied) |
 | questions | created_by | user_profiles.id | SET NULL |
 | questions | subject_id | subjects.id | CASCADE |
 | sections | teacher_id | teachers.id | SET NULL |
@@ -251,15 +250,19 @@ Cascade chains:
 
 | Table | Index | Type | Purpose |
 |---|---|---|---|
+Live indexes (verified 2026-12-07), excluding PK/UNIQUE constraint indexes:
+
+| Table | Index | Type | Purpose |
+|---|---|---|---|
 | questions | idx_questions_subject | btree | Exam build — filter by subject |
-| questions | idx_questions_active | partial (is_active=true) | Exam build — active questions only |
 | exam_attempts | idx_exam_attempts_student | btree | Student attempt history |
-| exam_attempts | idx_attempts_status | btree | Dashboard status filters |
 | exam_question_snapshots | idx_snapshots_attempt | btree | Load exam questions |
-| exam_question_snapshots | idx_snapshots_question | btree | Per-question analytics |
-| exam_question_snapshots | idx_snapshots_subject | btree | Per-subject analytics |
 | students | idx_students_section | btree | Teacher section view |
 | sections | idx_sections_teacher | btree | Teacher section lookup |
+| shared_reports | idx_shared_reports_attempt | btree | Report lookup by attempt |
+| shared_reports | idx_shared_reports_token | btree | Report lookup by token |
+
+Proposed in `recommendations.sql` but **not live**: `idx_questions_active`, `idx_attempts_status`, `idx_snapshots_question`, `idx_snapshots_subject`.
 
 ---
 
@@ -270,7 +273,7 @@ Cascade chains:
 | user_profiles | user_profiles_role_check | role IN ('admin', 'teacher', 'student') |
 | exam_attempts | exam_attempts_status_check | status IN ('in_progress', 'completed', 'timed_out') |
 | subjects | subjects_weightage_check | weightage > 0 AND weightage <= 100 |
-| exam_settings | exam_settings_singleton | UNIQUE INDEX on (true) — max 1 row |
+| exam_settings | exam_settings_singleton | UNIQUE INDEX on (true) — REC 9 — **not live**: `recommendations.sql` was never applied (verified 2026-12-07); table has 1 row by convention |
 
 ---
 
@@ -290,7 +293,7 @@ Cascade chains:
 
 ## 9. SECURITY DEFINER Functions
 
-All 6 functions are STABLE, SQL language, `SET search_path TO 'public'` (injection-safe).
+All `get_my_*` / `get_active_question_counts` / `exam_window` / `has_active_exam` functions are STABLE, SQL language; `expire_stale_attempts` is plpgsql (VOLATILE). All use `SET search_path TO 'public'` (injection-safe).
 They bypass RLS entirely — the `get_my_*` helpers are used inside RLS policies to avoid infinite recursion; `get_active_question_counts()` is called by the app via `supabase.rpc`.
 
 | Function | Returns | Logic |
@@ -300,6 +303,9 @@ They bypass RLS entirely — the `get_my_*` helpers are used inside RLS policies
 | `get_my_student_id()` | UUID | `SELECT id FROM students WHERE user_id = auth.uid()` |
 | `get_my_section_id()` | UUID | `SELECT section_id FROM students WHERE user_id = auth.uid()` |
 | `get_active_question_counts()` | TABLE(subject_id, question_count) | Active question count per active subject — count-only, lets students see exam availability without SELECT on `questions` (`fix_exam_start.sql`). EXECUTE granted to `authenticated` only |
+| `exam_window()` | INTERVAL | `total_minutes` from exam_settings + 5 minutes — how long an attempt may stay `in_progress` |
+| `has_active_exam()` | BOOLEAN | Current student has an `in_progress` attempt with `started_at > now() - exam_window()`. Used by `questions_read_student` |
+| `expire_stale_attempts()` | INTEGER | Grades and sets `timed_out` on every `in_progress` attempt past `exam_window()`; returns count closed. Called by the app via `supabase.rpc` (`expire_stale_attempts.sql`) |
 | `get_my_teacher_section_ids()` | SETOF UUID | `SELECT s.id FROM sections s JOIN teachers t ON s.teacher_id = t.id WHERE t.user_id = auth.uid()` |
 
 ---
@@ -356,7 +362,7 @@ RLS enabled on all 9 tables. `rls_forced = false` — service_role key bypasses 
 |---|---|---|
 | questions_all_admin | ALL | `get_my_role() = 'admin'` |
 | questions_all_teacher | ALL | `get_my_role() = 'teacher'` |
-| questions_read_student | SELECT | `is_active = true AND get_my_role() = 'student' AND` the student has an `in_progress` exam attempt (REC 7, pinned by `fix_exam_start.sql`) |
+| questions_read_student | SELECT | `is_active = true AND (SELECT get_my_role()) = 'student' AND (SELECT has_active_exam())` — only during an in-window `in_progress` attempt (`expire_stale_attempts.sql`) |
 
 ### exam_settings (2 policies)
 | Policy | CMD | Rule |
@@ -372,10 +378,11 @@ RLS enabled on all 9 tables. `rls_forced = false` — service_role key bypasses 
 | teacher_section_attempts | SELECT | `student_id IN (students in teacher's sections) OR get_my_role() = 'admin'` |
 | attempts_read_all_by_teacher | SELECT | `get_my_role() = 'teacher'` — read-only view of all attempts |
 
-### exam_question_snapshots (3 policies)
+### exam_question_snapshots (4 policies)
 | Policy | CMD | Rule |
 |---|---|---|
 | admin_all_snapshots | ALL | `get_my_role() = 'admin'` |
+| student_own_snapshots | ALL | `attempt_id IN (attempts where student_id = get_my_student_id())` — still live (verified 2026-12-07) despite REC in recommendations.sql; required for answer auto-save and submit |
 | snapshots_read_own | SELECT | `attempt_id IN (attempts where student.user_id = auth.uid())` |
 | teacher_snapshots | SELECT | `attempt_id IN (attempts for teacher's section students) OR get_my_role() = 'admin'` |
 
@@ -391,8 +398,9 @@ Applied in this order:
 4. `add_show_results_setting.sql` — added `show_results_to_students` to exam_settings + fixed snapshots student read policy
 5. `replace_subjects.sql` — replaced sample subjects with 11 real NSCT subjects
 6. `insert_questions.sql` — inserted 4,732 questions across all 11 subjects
-7. `recommendations.sql` — applied DB improvements (indexes, constraints, schema fixes)
+7. ~~`recommendations.sql`~~ — **never applied** (verified 2026-12-07: none of RECs 1–5, 8–10 are present). REC 7's policy became live only via `fix_exam_start.sql`. Review before applying: REC 1 would drop `student_own_snapshots`, which answer saving depends on
 8. `feature_shared_reports.sql` — added `shared_reports` table for password-protected public exam report URLs
 9. `teacher_readonly_rls.sql` — added read-all SELECT policies for teachers on teachers, sections, students, exam_attempts tables
 10. `teacher_shared_reports_rls.sql` — added ALL policy for teachers on shared_reports for their section students' attempts
 11. `fix_exam_start.sql` — added `get_active_question_counts()` RPC and re-created `questions_read_student` (REC 7) so students can read questions only during an in-progress attempt. Pairs with the ExamLanding change that creates the attempt before reading questions; the app falls back to a direct read if the RPC is missing, so deploy order doesn't matter
+12. `expire_stale_attempts.sql` — added `exam_window()`, `has_active_exam()`, `expire_stale_attempts()`; time-limited `questions_read_student`; closed 154 abandoned attempts. Applied 2026-12-07

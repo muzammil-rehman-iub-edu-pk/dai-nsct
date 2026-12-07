@@ -188,10 +188,13 @@ RLS grants teachers SELECT on all records in these tables (via `teacher_readonly
 - Validates: active subjects exist + enough questions (counts from `get_active_question_counts()` RPC; falls back to a paginated direct read if the RPC is missing)
 - Start: inserts the `in_progress` attempt **first** (required by the questions RLS policy), reads all active questions in pages of 1000, builds via `buildWeightedExam` + `prepareQuestion`, inserts snapshots, navigates to ExamRoom
 - If the build fails after the attempt is created, the attempt is deleted
+- On load: calls `expire_stale_attempts()`; if the student has an in-window `in_progress` attempt, shows its remaining time and the button becomes **Resume Exam**
 
 ### Exam Room (`src/pages/student/ExamRoom.jsx`)
 - Sticky header: progress bar, timer, submit button
-- Free navigation, debounced 800ms auto-save
+- Free navigation, debounced 800ms auto-save of each answer (flushed on tab hide/close); "Leave site?" warning while open
+- Resumable: attempt from location.state or the student's latest `in_progress` attempt; saved answers restored; timer computed from `started_at`
+- Refuses (redirects) attempts that are no longer `in_progress`
 - Auto-submits on timer expiry (status: timed_out)
 - Inline results screen after submit
 
@@ -239,7 +242,7 @@ RLS grants teachers SELECT on all records in these tables (via `teacher_readonly
 
 ### useAuth — re-export of AuthContext hook
 ### useApiCall — wraps async with loading/error state
-### useExam — live exam state (answers, navigation, debounced save, forceSave)
+### useExam — live exam state (answers, navigation, debounced save, forceSave). **Currently unused** — ExamRoom has its own inline auto-save
 ### useToast — toast notifications (success/error/warning/info, auto-dismiss 3500ms)
 
 ---

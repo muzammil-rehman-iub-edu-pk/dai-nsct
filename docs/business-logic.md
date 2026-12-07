@@ -145,11 +145,13 @@ The landing-page availability check (pre-conditions) uses the `get_active_questi
 
 | Rule | Detail |
 |---|---|
-| Entry | Must have `attemptId` in location.state — otherwise redirect to `/student` |
+| Entry | `attemptId` from location.state, or else the student's latest `in_progress` attempt; none, or attempt no longer `in_progress` → redirect to `/student` |
 | Questions source | Loaded from `exam_question_snapshots` ordered by `question_order` |
-| Answer recording | Debounced 800ms auto-save to DB on each answer selection |
+| Answer recording | Each selection queued and saved to `exam_question_snapshots.selected_label` after an 800ms debounce; pending saves are flushed when the tab is hidden or closed. (Before 2026-12-07 nothing was saved until submit, so a reload lost every answer.) |
+| Resume | Reloading, or returning via Take Exam → **Resume Exam**, reopens the same attempt with saved answers restored. A new attempt cannot be started while one is still in its time window |
+| Leave warning | Browser "Leave site?" prompt while an exam is open |
 | Navigation | Free navigation — student can go back and change answers at any time |
-| Timer | Counts down from `total_minutes * 60` seconds |
+| Timer | Counts down from `total_minutes * 60 − (now − started_at)` — based on the attempt's server `started_at`, so reloading does not reset it. (A client clock that is off shifts the remaining time by the same amount.) |
 | Timer warning | Urgent pulse animation when < 300 seconds (5 minutes) remaining |
 | Auto-submit | Triggered when timer reaches 0 — status set to `timed_out` |
 | Manual submit | Student clicks Submit — status set to `completed` |
@@ -157,12 +159,19 @@ The landing-page availability check (pre-conditions) uses the `get_active_questi
 
 ### Submit Flow
 1. Stop timer
-2. Calculate `timeTaken = (Date.now() - startTime) / 1000`
+2. Calculate `timeTaken = (Date.now() - started_at) / 1000`
 3. For each snapshot: determine `selected_label` (from answers state) and `is_correct` (check options JSONB for matching label with `is_correct: true`)
 4. Batch update all snapshots with `selected_label` + `is_correct`
 5. `calculateScore`: count correct, compute `percent = round((correct/total) * 10000) / 100`
-6. Update `exam_attempts`: status, submitted_at, time_taken_secs, correct_answers, score_percent
+6. Update `exam_attempts`: status, submitted_at, time_taken_secs, correct_answers, score_percent — only if the attempt is still `in_progress`
 7. Show inline results screen (no page navigation)
+
+### Stale Attempt Expiry
+An attempt still `in_progress` after `total_minutes + 5 minutes` (`exam_window()`) is abandoned. `expire_stale_attempts()` grades its saved answers (unanswered = wrong), then sets it to `timed_out` with `submitted_at = started_at + total_minutes` and `time_taken_secs = total_minutes * 60`.
+
+- Called (best effort) on load of the student Dashboard and ExamLanding — no cron job; any student visit closes out every stale attempt
+- Applied once on 2026-12-07, closing 154 abandoned attempts
+- Expired attempts are `timed_out`, so they are listed in histories but excluded from averages (stats count `completed` only)
 
 ### Scoring
 - `correct_answers` = count of snapshots where `is_correct = true`
@@ -229,7 +238,7 @@ The landing-page availability check (pre-conditions) uses the `get_active_questi
 | Valid role values | CHECK constraint on user_profiles.role |
 | Valid attempt status | CHECK constraint on exam_attempts.status |
 | Valid weightage range | CHECK constraint on subjects.weightage |
-| Singleton exam_settings | UNIQUE INDEX on (true) — max 1 row |
+| Singleton exam_settings | Convention only — the UNIQUE INDEX from recommendations.sql (REC 9) was never applied |
 | Correct answer always option_a | Application-level contract enforced by DataBank form + bulk parser |
 
 ---
@@ -249,7 +258,7 @@ The landing-page availability check (pre-conditions) uses the `get_active_questi
 
 ### What student CANNOT do
 - See other students' data (RLS)
-- Access questions table outside an exam (RLS allows SELECT only while the student has an `in_progress` attempt)
+- Access questions table outside an exam (RLS allows SELECT only while the student has an `in_progress` attempt inside its time window — `has_active_exam()`)
 - Access ExamReview if show_results_to_students = false
 - Dismiss the force-password-change modal (required=true, no close button)
 - Submit an exam twice (submitting flag + status check)
@@ -293,9 +302,9 @@ The landing-page availability check (pre-conditions) uses the `get_active_questi
         ↓
 [Navigate to ExamRoom]
         ↓
-[Student answers questions — debounced auto-save]
+[Student answers questions — debounced auto-save; reload/return resumes same attempt]
         ↓
-[Timer expires OR student clicks Submit]
+[Timer expires OR student clicks Submit]   (abandoned → expire_stale_attempts() → timed_out)
         ↓
 [UPDATE snapshots: selected_label, is_correct]
 [UPDATE exam_attempts: status, submitted_at, time_taken_secs, correct_answers, score_percent]

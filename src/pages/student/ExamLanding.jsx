@@ -16,6 +16,7 @@ export default function ExamLanding() {
   const [subjects, setSubjects] = useState([])
   const [student,  setStudent]  = useState(null)
   const [totalQ,   setTotalQ]   = useState(0)
+  const [active,   setActive]   = useState(null)   // unfinished in-window attempt, if any
 
   const loader  = useApiCall()
   const starter = useApiCall()
@@ -24,6 +25,10 @@ export default function ExamLanding() {
 
   async function load() {
     await loader.run(async () => {
+      // Close out any past-deadline attempts first (expire_stale_attempts.sql).
+      // Best effort: the RPC may not be deployed yet.
+      await supabase.rpc('expire_stale_attempts').then(() => {}, () => {})
+
       const [stu, cfg, subs, counts] = await Promise.all([
         dbQuery(supabase.from('students').select('id, student_name').eq('user_id', user.id).single()),
         dbQuery(supabase.from('exam_settings').select('*').single()),
@@ -32,6 +37,20 @@ export default function ExamLanding() {
       ])
       setStudent(stu)
       setSettings(cfg)
+
+      // An attempt still inside its time window can be resumed instead of
+      // starting a new one (e.g. after a reload or closed tab).
+      const open = await dbQuery(
+        supabase.from('exam_attempts').select('id, started_at')
+          .eq('student_id', stu.id).eq('status', 'in_progress')
+          .order('started_at', { ascending: false }).limit(1)
+      )
+      const cand = open?.[0]
+      const secsLeft = cand
+        ? cfg.total_minutes * 60 - Math.floor((Date.now() - new Date(cand.started_at).getTime()) / 1000)
+        : 0
+      setActive(cand && secsLeft > 0 ? { ...cand, secsLeft } : null)
+
       const enriched = (subs || []).map(s => ({ ...s, questionCount: counts[s.id] || 0 }))
       setSubjects(enriched)
       setTotalQ(Object.values(counts).reduce((a, b) => a + b, 0))
@@ -67,7 +86,12 @@ export default function ExamLanding() {
     }
   }
 
+  function resumeExam() {
+    navigate('/student/exam/room', { state: { attemptId: active.id, settings } })
+  }
+
   async function startExam() {
+    if (active) { resumeExam(); return }
     try {
       await starter.run(async () => {
         const activeSubjectIds = subjects.map(s => s.id)
@@ -203,7 +227,17 @@ export default function ExamLanding() {
           </ul>
         </div>
 
-        {!canStart && (
+        {active && (
+          <div className="p-4 rounded-xl bg-accent/10 border border-accent/20 text-sm text-accent-dark mb-4 flex items-start gap-2">
+            <Clock size={16} className="flex-shrink-0 mt-0.5" />
+            <span>
+              You have an exam in progress with about {Math.ceil(active.secsLeft / 60)} minute(s) left.
+              Your saved answers are kept — resume to continue where you left off.
+            </span>
+          </div>
+        )}
+
+        {!active && !canStart && (
           <div className="p-4 rounded-xl bg-danger/10 border border-danger/20 text-sm text-danger-dark mb-4 flex items-start gap-2">
             <AlertTriangle size={16} className="flex-shrink-0 mt-0.5" />
             {subjects.length === 0
@@ -219,9 +253,9 @@ export default function ExamLanding() {
         )}
 
         <button className="btn-primary w-full justify-center py-3 text-base"
-          onClick={startExam} disabled={!canStart || starter.loading}>
+          onClick={startExam} disabled={(!active && !canStart) || starter.loading}>
           <ClipboardList size={18} />
-          {starter.loading ? 'Generating your exam…' : 'Start Exam Now'}
+          {active ? 'Resume Exam' : starter.loading ? 'Generating your exam…' : 'Start Exam Now'}
         </button>
       </div>
     </StudentLayout>

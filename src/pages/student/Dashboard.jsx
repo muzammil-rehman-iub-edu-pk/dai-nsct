@@ -176,6 +176,9 @@ export default function StudentDashboard() {
 
   async function load() {
     await loader.run(async () => {
+      // Close out past-deadline attempts so they show up as timed out (best effort).
+      await supabase.rpc('expire_stale_attempts').then(() => {}, () => {})
+
       const [stu, settings] = await Promise.all([
         dbQuery(supabase.from('students').select('*, sections(section_name)').eq('user_id', user.id).single()),
         dbQuery(supabase.from('exam_settings').select('show_results_to_students').single()),

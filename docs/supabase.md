@@ -159,13 +159,16 @@ Access control is entirely at the database level. The app never filters data man
 ### SECURITY DEFINER Functions
 Used inside policies to avoid infinite recursion (policies calling tables that have their own policies).
 
-All 6 functions bypass RLS, run as DB owner:
+All 9 SECURITY DEFINER functions bypass RLS, run as DB owner:
 - `get_my_role()` — returns current user's role
 - `get_my_teacher_id()` — returns current teacher's id
 - `get_my_student_id()` — returns current student's id
 - `get_my_section_id()` — returns current student's section_id
 - `get_my_teacher_section_ids()` — returns SET of section IDs for current teacher
 - `get_active_question_counts()` — per-subject active question counts; called via `supabase.rpc` from ExamLanding (not used in policies)
+- `exam_window()` — exam duration + 5 min grace
+- `has_active_exam()` — current student has an in-window `in_progress` attempt (used by `questions_read_student`)
+- `expire_stale_attempts()` — closes past-deadline attempts as `timed_out`; called via `supabase.rpc` from student Dashboard and ExamLanding
 
 All have `SET search_path TO 'public'` — protected against search_path injection.
 
@@ -271,11 +274,12 @@ Authentication → Providers → Email → disable "Confirm email"
 | 42P17 infinite recursion on RLS policies | `fix_rls_recursion.sql` — replaced inline subqueries with SECURITY DEFINER functions |
 | subjects/questions policies using non-SECURITY DEFINER get_my_role() | `fix_questions_subjects_rls.sql` — recreated policies using updated function |
 | Students couldn't read snapshots for review page | `add_show_results_setting.sql` — added `snapshots_read_own` policy |
-| Duplicate student snapshot policies | `recommendations.sql` — dropped redundant `student_own_snapshots` |
-| exam_settings.updated_by FK was NO ACTION | `recommendations.sql` — changed to SET NULL |
+| Duplicate student snapshot policies | Not fixed — `recommendations.sql` was never applied. `student_own_snapshots` is still live and is what lets students save answers; don't drop it without adding a student UPDATE policy |
+| exam_settings.updated_by FK is NO ACTION | Not fixed — `recommendations.sql` (REC 2) was never applied |
 | Teachers could only see own row / own sections / own section students | `teacher_readonly_rls.sql` — added read-all SELECT policies for teachers on teachers, sections, students, exam_attempts |
 | Teachers couldn't INSERT into shared_reports for student attempts | `teacher_shared_reports_rls.sql` — added ALL policy for teachers scoped to their section students |
 | Exam start failed ("No questions in the data bank") under REC 7: ExamLanding read `questions` before creating the attempt | `fix_exam_start.sql` + ExamLanding now inserts the `in_progress` attempt first, reads counts via `get_active_question_counts()`, and deletes the attempt if exam build fails |
+| ExamRoom never saved answers before submit (`useExam` auto-save was unused); a reload lost all answers and reset the timer, so students started over. 154 attempts were left `in_progress`, and each kept read access to the whole question bank | ExamRoom now auto-saves, resumes the same attempt, times from `started_at`; `expire_stale_attempts.sql` time-limits question access and closes abandoned attempts |
 | Question reads capped at 1000 rows (Supabase default max-rows) — exam pool and counts only saw part of the 4,732-question bank | ExamLanding pages through `questions` with `.order('id').range()` |
 | UserPasswords page showed empty list for admin | Missing `supabase` import after refactor — re-added import to `UserPasswords.jsx` |
 
