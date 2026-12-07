@@ -24,6 +24,7 @@ export default function ExamRoom() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [submitError, setSubmitError] = useState(null)   // { message, retryable, autoSubmit }
   const startTime = useRef(Date.now())   // replaced by the attempt's started_at on load
+  const durationSecs = useRef(100 * 60)  // exam duration, from exam_settings on load
   const timerRef  = useRef(null)
   const saveQueue = useRef({})           // { snapshotId: label } waiting to be saved
   const saveTimer = useRef(null)
@@ -33,13 +34,20 @@ export default function ExamRoom() {
     return () => { clearTimeout(saveTimer.current); flushSaves() }
   }, [])
 
-  // Countdown — 1 second tick (legitimate timer use)
+  // Countdown — 1 second tick (legitimate timer use). Paused while a submit
+  // is in flight; resumes if it fails. A failed auto-submit is not retried
+  // automatically (that would loop while offline) — the banner offers Try Again.
   useEffect(() => {
-    if (timeLeft === null) return
-    if (timeLeft <= 0) { handleSubmit(true); return }
+    if (timeLeft === null || submitting || result) return
+    if (timeLeft <= 0) { if (!submitError?.autoSubmit) handleSubmit(true); return }
     timerRef.current = setTimeout(() => setTimeLeft(t => t - 1), 1000)
     return () => clearTimeout(timerRef.current)
-  }, [timeLeft])
+  }, [timeLeft, submitting, result, submitError])
+
+  function secondsLeft() {
+    const elapsed = Math.max(0, Math.floor((Date.now() - startTime.current) / 1000))
+    return Math.max(0, durationSecs.current - elapsed)
+  }
 
   // Warn before closing/reloading mid-exam, and push pending answers out.
   useEffect(() => {
@@ -89,8 +97,8 @@ export default function ExamRoom() {
 
     // Timer runs from when the attempt started, so a reload doesn't reset it.
     startTime.current = new Date(attempt.started_at).getTime()
-    const elapsed = Math.max(0, Math.floor((Date.now() - startTime.current) / 1000))
-    setTimeLeft(Math.max(0, (cfg?.total_minutes || 100) * 60 - elapsed))
+    durationSecs.current = (cfg?.total_minutes || 100) * 60
+    setTimeLeft(secondsLeft())
     setLoading(false)
   }
 
@@ -141,6 +149,7 @@ export default function ExamRoom() {
         retryable: !closed,
         autoSubmit,
       })
+      setTimeLeft(secondsLeft())   // resync the clock; the effect resumes ticking
       setSubmitting(false)
       return
     }

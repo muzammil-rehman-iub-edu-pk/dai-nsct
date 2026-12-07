@@ -168,7 +168,7 @@ Submission is **one request** to the `submit_exam(p_attempt_id, p_answers, p_tim
 6. Status: `timed_out` if the client auto-submitted **or** the server time is past the exam duration, else `completed`
 7. `time_taken_secs = min(now − started_at, duration)`; `score_percent = round(correct / snapshot count × 100, 2)`
 8. Returns `{ status, total, correct, percent, time_taken_secs }`; client shows the inline results screen from it
-9. On failure the client shows an error banner with **Try Again** (answers stay saved); a closed window shows **Back to Dashboard** instead
+9. On failure the client shows an error banner with **Try Again** (answers stay saved); a closed window shows **Back to Dashboard** instead. The countdown resumes from the true remaining time; a failed **auto**-submit at 00:00 is not retried automatically (avoids a retry loop while offline) — the student uses Try Again
 
 Before 2026-12-07 the browser graded and sent 101 separate requests, which took up to ~26 s and could leave the page stuck on "Submitting…"
 
