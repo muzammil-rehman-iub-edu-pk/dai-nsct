@@ -195,6 +195,7 @@ RLS grants teachers SELECT on all records in these tables (via `teacher_readonly
 - Free navigation, debounced 800ms auto-save of each answer (flushed on tab hide/close); "Leave site?" warning while open
 - Resumable: attempt from location.state or the student's latest `in_progress` attempt; saved answers restored; timer computed from `started_at`
 - Refuses (redirects) attempts that are no longer `in_progress`
+- Submit asks for confirmation in the app's `ConfirmDialog` ("Keep Working" / "Submit Exam"; red when questions are unanswered) — no native `window.confirm`
 - Auto-submits on timer expiry (status: timed_out)
 - Inline results screen after submit
 

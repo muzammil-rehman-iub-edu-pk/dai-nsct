@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { dbQuery } from '../../lib/db'
 import { calculateScore } from '../../lib/examEngine'
 import { Spinner } from '../../components/ui/Spinner'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAuth } from '../../contexts/AuthContext'
 import { Clock, ChevronLeft, ChevronRight, CheckCircle, AlertTriangle, Flag, Award } from 'lucide-react'
 
@@ -21,6 +22,7 @@ export default function ExamRoom() {
   const [loading, setLoading]       = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult]         = useState(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const startTime = useRef(Date.now())   // replaced by the attempt's started_at on load
   const timerRef  = useRef(null)
   const saveQueue = useRef({})           // { snapshotId: label } waiting to be saved
@@ -236,17 +238,26 @@ export default function ExamRoom() {
           {/* Submit */}
           <button
             className="btn-accent text-xs sm:text-sm px-2 sm:px-4 py-1.5 sm:py-2 flex-shrink-0"
-            onClick={() => {
-              if (window.confirm(`Submit exam? You've answered ${answered}/${total} questions.`)) {
-                handleSubmit(false)
-              }
-            }}
+            onClick={() => setConfirmOpen(true)}
             disabled={submitting}>
             <Flag size={13} />
             <span className="hidden sm:inline">{submitting ? 'Submitting…' : 'Submit'}</span>
           </button>
         </div>
       </header>
+
+      <ConfirmDialog
+        open={confirmOpen && !submitting}
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={() => handleSubmit(false)}
+        title="Submit exam?"
+        message={answered < total
+          ? `You've answered ${answered} of ${total} questions. Unanswered questions count as wrong. You can't change answers after submitting.`
+          : `You've answered all ${total} questions. You can't change answers after submitting.`}
+        confirmLabel="Submit Exam"
+        cancelLabel="Keep Working"
+        danger={answered < total}
+      />
 
       {/* Question */}
       <div className="flex-1 max-w-3xl mx-auto w-full px-3 sm:px-4 py-4 sm:py-8">
